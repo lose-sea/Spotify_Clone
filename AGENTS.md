@@ -24,15 +24,15 @@
 ## 3. 已确认的项目设计共识
 
 - **工程名称与位置**：根目录 `SpotifyClone.xcodeproj` + `SpotifyClone/`（Xcode 27.1，已启用 `PBXFileSystemSynchronizedRootGroup`，新增源文件自动加入 Target）。
-- **参考截图**：位于根目录 `Spotify截图/`（保持原路径，文档直接引用）。
+- **参考截图**：位于根目录 `Spotify截图/`（保持原路径，文档直接引用）。其中 `Spotify截图/login_flow_reference.jpg` 的图 1~3 专用于**启动页、登录页、注册页（及同风格邮箱登录页）**；其余所有页面继续以 `Spotify截图/` 中的真实 Spotify 实机截图为主。
 - **依赖管理（CocoaPods）**：参考旧项目 `Podfile`，固定 5 个核心库：`AFNetworking 4.0.1`、`SDWebImage 5.21.7`、`YYModel 1.0.4`、`Masonry 1.1.0`、`WCDB.objc 2.1.16`；最低部署版本 **iOS 15.0**；通过 `post_install` 移除 AFNetworking 的 `<netinet6/in6.h>` 引用适配 iOS 26/27 SDK。引入额外库须先征得同意。
 - **UI 语言与主题**：
   - **全中文界面**，100% 还原 Spotify 原生**深色主题**（不做浅色模式；颜色/字体/间距统一收敛至 `Theme`/`Constants`，Controller 严禁硬编码颜色）。
   - 底部 TabBar 保留 5 个入口：**主页 / 搜索 / 音乐库 / Premium / 创建(+)**（Premium 为占位页提示暂未支持；创建(+) 唤起新建歌单）。
   - 首页顶部保留 5 个 Chip：**全部 / 音乐 / 关注中 / 播客 / 有声书**（播客、有声书展示“暂未支持”空态页）。
 - **登录与游客规则**：
-  - Google / Apple / 手机号入口仅做 UI，点击提示“暂未支持”。
-  - 邮箱登录/注册真正可用，密码加盐哈希存储。
+  - 登录欢迎页参考 `login_flow_reference.jpg` 图 2：上半部原创暗紫演唱会剪影背景图 + `CAGradientLayer` 渐变融合至 `#121212`、绿色「登录」主按钮、描边「免费注册」次按钮、**Google / Apple / Facebook** 3 个圆形第三方图标（点击提示“暂未支持”）、底部「以游客身份继续」。
+  - 注册页参考图 3：极简双输入框（邮箱地址 + 密码，带显隐切换），注册时取邮箱前缀作默认昵称，密码加盐哈希存储，注册成功直接自动登录进入主页；邮箱登录页沿用图 3 视觉风格。
   - **游客模式（Continue as Guest）**：使用固定 `guest` userId 存本地 WCDB，退出后保留数据（下次游客登录自动恢复），不做“升级为正式账号”数据迁移。
 - **WCDB 多账号隔离**：
   - 收藏、自建歌单、播放历史、搜索历史（及用户下载记录关联）按 `userId` 隔离。
