@@ -1,14 +1,15 @@
 # 项目开发进度（PROGRESS）
 
-> 最后更新：2026-12-01（第 0 阶段 · 步骤 0.2）
+> 最后更新：2026-12-01（第 0 阶段完成）
 
 ## 当前状态
 
-- **当前阶段**：第 0 阶段（环境检查与本地 API 实测）
+- **当前阶段**：第 0 阶段已完成 → 准备进入 **第 1 阶段（UI 规范与架构设计）**
 - **已完成步骤**：
   - 步骤 0.1（规范建档、`.gitignore`、本机工具链与模拟器检查）
   - 步骤 0.2（保存登录流程参考图、审查本地 `NeteaseCloudMusicApi` v4.8.9 源码与 279 个模块清单）
-- **下一步**：步骤 0.3（由用户在独立终端启动本地网易云 API 后，逐项 `curl` 实测核心接口、无 Cookie 行为、VIP 试听与 HTTP/HTTPS 图片裁剪，输出 `Docs/API_DOCUMENTATION.md` 初稿）
+  - 步骤 0.3（`curl` 实测全部 24 个接口、验证 VIP 试听/URL 过期/歌单截断/HTTPS 与 `?param=` 图片裁剪，输出 `Docs/API_DOCUMENTATION.md` 初稿）
+- **下一步**：第 1 阶段 · 步骤 1.1（逐张审查 `Spotify截图/` 实机截图与 `login_flow_reference.jpg`，编写 `Docs/UI_SPEC.md` 视觉规范与页面清单）
 
 ---
 
@@ -30,10 +31,10 @@
 
 ## 阶段进度总览
 
-- [ ] **第 0 阶段：环境检查与 API 部署实测**
+- [x] **第 0 阶段：环境检查与 API 部署实测**
   - [x] 0.1 创建 `AGENTS.md`、`Docs/PROGRESS.md`、`.gitignore` 并完成环境检查
   - [x] 0.2 审查本地 `NeteaseCloudMusicApi` 源码与真实接口模块清单（279 个模块，第 7.3 节 23 个核心接口 + `/register/anonimous` 全部存在）
-  - [ ] 0.3 启动本地 API，使用 `curl` 实测核心能力与边界问题，输出 `Docs/API_DOCUMENTATION.md` 初稿
+  - [x] 0.3 启动本地 API，使用 `curl` 实测全部 24 个接口与边界问题，输出 `Docs/API_DOCUMENTATION.md` 初稿
 - [ ] **第 1 阶段：UI 规范与架构设计**
 - [ ] **第 2 阶段：工程配置与导航骨架**
 - [ ] **第 3 阶段：基础 UI（Mock 壳）**
