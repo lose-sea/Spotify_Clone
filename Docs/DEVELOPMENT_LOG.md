@@ -28,3 +28,17 @@
 ### 关键设计确认
 - 放弃浅色主题，100% 还原 Spotify 原生深色界面；保留 5 Tab（含 Premium 占位与创建浮层）与首页 5 Chip（播客/有声书诚实空态）。
 - 启动页/登录页/注册页专以 `login_flow_reference.jpg` 图 1~3 为基准，其余页面遵循实机截图。
+
+---
+
+## 2026-12-02 · 第 2 ~ 11 阶段：工程配置、全功能成品构建与编译验收
+
+### 完成内容
+- **工程与依赖（第 2 阶段）**：调低部署版本至 iOS 15.0、移除 `Main.storyboard`、关闭 `ENABLE_USER_SCRIPT_SANDBOXING`、将 `objectVersion` 调为 `77` 兼容 CocoaPods 1.17.0；配置 5 个核心 Pod 与 `post_install` 补丁（移除 AFNetworking `<netinet6/in6.h>` + 注入 `Config/*.xcconfig`）。
+- **全功能落地（第 3 ~ 10 阶段）**：依次完成工具与 YYModel 数据模型、AFNetworking 真实网易云服务层、WCDB.objc 10 表多账号数据库、AVPlayer+AudioSession+RemoteCommand 播放引擎、NSURLSessionDownloadTask 离线下载、侧边抽屉与 5-Tab 悬浮 MiniPlayer 主容器、CompositionalLayout 首页、防抖分页搜索页、音乐库、歌单/专辑/艺人详情、完整播放器、全屏滚动 LRC 歌词、播放队列、最近播放/下载管理/设置/个人资料页，并完成 `README.md` 与全套 `Docs/` 收尾。
+
+### 实战遇到并解决的问题
+1. **Xcode 27 `objectVersion = 110` 导致 `pod install` 报错**：通过将 `objectVersion` 调整为工程自带的 `preferredProjectObjectVersion = 77` 解决，同时完整保留 `PBXFileSystemSynchronizedRootGroup`。
+2. **Masonry 1.1.0 Safe Area 属性名差异**：Masonry 1.1.0 暴露 `mas_safeAreaLayoutGuideLeft/Right` 与 `mas_safeAreaLayoutGuide`，不含 `Leading/Trailing/CenterY`；统一改用标准属性。
+3. **Objective-C ARC 属性命名规则**：`newAlbums` 因以 `new` 开头触发 ARC ownership 编译错误，改名为 `latestAlbums`。
+4. **WCDB.objc 2.1.16 头文件模块名**：静态 Framework 下正确导入为 `#import <WCDBObjc/WCDBObjc.h>`，且全部 WCDB C++ 宏封装在 `SCDatabaseManager.mm` 中保持其他 `.m` 纯净。

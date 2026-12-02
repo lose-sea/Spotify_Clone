@@ -1,54 +1,38 @@
 # 源码文件指南（FILE_GUIDE）
 
-> 随阶段推进增量维护，与真实代码保持严格一致。记录每个核心 `.h/.m` 的职责、所属模块、调用关系与关键执行流程。
+> 与真实源码树 100% 同步。按架构分层列出全部核心模块职责与关键调用链。
 
 ---
 
-## 一、App 入口与顶层协调模块（`SpotifyClone/App/`）
+## 核心业务调用链
 
-### 1. `SceneDelegate.h` / `SceneDelegate.m`
-- **所属模块**：App 生命周期入口
-- **创建原因**：移除 `Main.storyboard` 后，接管 iOS 15+ 多 Scene 窗口创建职责。
-- **关键属性**：`window`（强持有主窗口）、私有 `appCoordinator`（强持有顶层协调器）。
-- **调用关系**：由系统 `UIApplicationMain` 在场景连接时调用 → 初始化 `UIWindow`（强制深色）→ 创建 `SCAppCoordinator` → 调用 `[appCoordinator start]`。
-
-### 2. `SCAppCoordinator.h` / `SCAppCoordinator.m`
-- **所属模块**：顶层路由协调器
-- **公开方法**：
-  - `-initWithWindow:`（指定初始化方法，`init`/`new` 已标记 `NS_UNAVAILABLE`）
-  - `-start`
-  - `-showLoginFlowAnimated:`
-  - `-showMainInterfaceAnimated:`
-- **执行流程与内存管理**：集中执行 `window.rootViewController` 淡入淡出切换；在向子控制器传递切换回调 Block 时使用 `__weak/__strong` 打破 `Coordinator -> window -> rootVC -> Block -> Coordinator` 潜在循环引用。
+1. **点击歌曲播放**：
+   `SCHomeViewController / SCSearchViewController / SCPlaylistDetailViewController` → `SCMusicPlayerManager`（优先检查 `SCDownloadManager` 本地离线文件 → 未命中则调用 `SCMusicService` 实时请求 `/song/url/v1`）→ `SCPlayerQueueManager` → `AVPlayer` → 通知 `SCPlayerTrackDidChange / StateDidChange / ProgressDidChange / LyricDidUpdate` → `SCMiniPlayerView`、`SCFullPlayerViewController`、`SCLyricViewController`、`SCRemoteCommandManager` 同步更新。
+2. **实时搜索与防抖**：
+   `SCSearchViewController`（320ms 防抖）→ `SCSearchService`（取消上一 `NSURLSessionDataTask`）→ `SCNetworkManager`（AFNetworking + 301 自动匿名兜底）→ `/cloudsearch` → `YYModel` → 列表展示；确认搜索同步经 `SCLibraryManager` 写入 WCDB `sc_search_history`。
+3. **离线下载与复用**：
+   `SCSongActionHelper / SCFullPlayerViewController` → `SCDownloadManager`（实时拉取 `/song/url/v1` → `NSURLSessionDownloadTask`）→ 写入 `Documents/Downloads/<songId>.mp3` → `SCDatabaseManager` 更新 `sc_downloads` → `SCDownloadViewController` 实时刷新进度并支持离线播放。
 
 ---
 
-## 二、基础设计系统与工具模块（`SpotifyClone/Utils/`）
+## 模块文件清单
 
-### 3. `SCTheme.h` / `SCTheme.m`
-- **所属模块**：视觉设计 Token 与布局常量
-- **创建原因**：按 `Docs/UI_SPEC.md` 集中管理全部 Spotify 原生深色色值、字体层级与尺寸常量，杜绝 Controller 硬编码颜色。
-- **关键技术**：布局尺寸使用 `FOUNDATION_EXPORT const CGFloat`（在 `.m` 唯一定义），避免头文件里直接写常量引起多编译单元符号冲突。
-- **调用关系**：被全项目所有 ViewController 与自定义 View 调用；不依赖任何业务模块。
-
-### 4. `SCToast.h` / `SCToast.m`
-- **所属模块**：全局轻量提示组件
-- **公开方法**：`+showMessage:`、`+showMessage:inView:`
-- **核心流程与线程安全**：
-  1. 任意线程调用均自动检测 `[NSThread isMainThread]`，非主线程切回主队列再操作 UIKit。
-  2. 通过 `UIApplication.sharedApplication.connectedScenes` 查找当前激活的 `UIWindow`（取代已废弃的 `keyWindow`）。
-  3. 通过固定 `tag` 替换已有提示防堆叠，使用 Masonry 对齐 `safeAreaLayoutGuideBottom` 上方 72pt（避让 TabBar），2 秒后弱引用淡出移除。
-
----
-
-## 三、登录与认证界面模块（`SpotifyClone/Controllers/Login/`）
-
-### 5. `SCLoginWelcomeViewController.h` / `.m`
-- **所属模块**：登录欢迎页（参考 `login_flow_reference.jpg` 图 2）
-- **公开属性**：`onEmailLoginTap`、`onRegisterTap`、`onGuestContinueTap`（解耦回调，不直接依赖 `SCAppCoordinator`）。
-- **核心实现**：顶部 `UIImageView` 加载 `login_hero_bg`，在 `viewDidLayoutSubviews` 更新 `CAGradientLayer` 的 `frame` 平滑融进 `#121212`；底部控件自底向上用 Masonry 锚定 `safeAreaLayoutGuideBottom`；Google/Apple/Facebook 三圆形按钮点击统一走 `SCToast`。
-
-### 6. `SCEmailAuthViewController.h` / `.m`
-- **所属模块**：邮箱注册 / 登录页（参考 `login_flow_reference.jpg` 图 3）
-- **核心设计**：通过 `SCEmailAuthMode`（`Login` / `Register`）+ 指定初始化方法 `-initWithMode:` 复用同一套极简双输入框界面。
-- **关键交互**：`UITextFieldDelegate` 负责聚焦边框高亮、键盘 `Next` 切焦点与 `Done` 提交；点击眼形图标切换 `secureTextEntry` 并保持光标；行内校验邮箱格式与密码 ≥6 位后通过 `onAuthSubmit` 回调外层协调器（第 5 阶段无缝对接 WCDB 加盐哈希认证）。
+| 目录 | 核心文件 | 职责说明 |
+| --- | --- | --- |
+| `App/` | `SceneDelegate`, `SCAppCoordinator` | 纯代码创建 `UIWindow`；启动恢复 WCDB 会话；协调登录流与主界面抽屉/Tab 容器切换 |
+| `Utils/` | `SCTheme`, `SCToast`, `SCURLHelper`, `SCPasswordHasher` | Spotify 深色 Design Token、主线程安全提示条、HTTPS+`?param=` 裁剪与时长格式化、加盐 SHA-256 哈希 |
+| `Models/` | `SCUserModel`, `SCSongModel`, `SCAlbumModel`, `SCArtistModel`, `SCPlaylistModel`, `SCLyricModel`, `SCLyricParser`, `SCDownloadModel`, `SCUserRecordModels` | YYModel 业务模型、标准 LRC 歌词解析器（支持二分查找）、多账号关联记录模型 |
+| `Services/` | `SCAPIConstants`, `SCNetworkManager`, `SCMusicService`, `SCSearchService` | 读取 `Info.plist` 动态地址；AFNetworking 封装与 301 匿名 Cookie 兜底；首页并发推荐、播放链、歌单/专辑/艺人、歌词与搜索服务 |
+| `Database/` | `SCDatabaseManager.{h,mm}` | WCDB.objc 2.1.16 Objective-C++ ORM 隔离层，后台串行队列维护 10 张表与版本迁移 |
+| `Managers/` | `SCUserManager`, `SCLibraryManager`, `SCDownloadManager`, `SCMusicPlayerManager`, `SCPlayerQueueManager`, `SCAudioSessionManager`, `SCRemoteCommandManager` | 用户/游客会话、多账号收藏/自建歌单/历史、断点下载管理、全局 AVPlayer 播放与后台/锁屏/中断控制 |
+| `Views/` | `SCMediaCardCell`, `SCSongTableViewCell`, `SCMiniPlayerView`, `SCCreateSheetView` | 首页多样式卡片、通用歌曲行与更多操作弹窗、悬浮迷你播放器、底部「创建(+)」圆角浮层 |
+| `Controllers/Login/` | `SCLoginWelcomeViewController`, `SCEmailAuthViewController` | 暗紫光效登录欢迎页（含三圆形占位与游客继续）、极简双输入框登录/注册复用页 |
+| `Controllers/Main/` | `SCMainTabBarController`, `SCPremiumPlaceholderViewController` | 5 Tab 主容器（拦截创建 Tab 弹浮层 + 挂载悬浮 MiniPlayer）、Premium 诚实占位页 |
+| `Controllers/Drawer/` | `SCDrawerContainerViewController`, `SCSideDrawerViewController` | 82% 屏宽侧边抽屉容器（左缘手势防冲突 + 遮罩）与个人菜单 |
+| `Controllers/Home/` | `SCHomeViewController` | `UICollectionViewCompositionalLayout` 首页 + 顶栏 5 Chip（全部/音乐/关注中/播客/有声书） |
+| `Controllers/Search/` | `SCSearchViewController` | 彩色分类浏览网格、WCDB 搜索历史、320ms 防抖 `/cloudsearch` 4 分类分页结果 |
+| `Controllers/Library/` | `SCLibraryViewController` | 音乐库筛选、置顶我喜欢的歌曲、自建歌单管理、收藏歌单/专辑、关注艺人、下载入口 |
+| `Controllers/Detail/` | `SCPlaylistDetailViewController`, `SCAlbumDetailViewController`, `SCArtistDetailViewController` | 歌单（在线/自建/我喜欢三合一）、专辑与艺人详情页 |
+| `Controllers/Player/` | `SCFullPlayerViewController`, `SCLyricViewController`, `SCPlayQueueViewController` | 完整播放器（含内嵌歌词预览卡）、全屏滚动点击跳播歌词页、播放队列管理 Sheet |
+| `Controllers/Download/` | `SCDownloadViewController` | 离线下载列表、进度显示、暂停/恢复/重试/左滑删除与点击离线秒播 |
+| `Controllers/Settings/` | `SCSecondaryPages`（最近播放 / 设置和隐私 / 个人资料） | WCDB 最近播放历史、图片缓存清理与 API 展示、昵称编辑与账号统计 |
