@@ -1,15 +1,15 @@
 # 项目开发进度（PROGRESS）
 
-> 最后更新：2026-12-01（第 0 阶段完成）
+> 最后更新：2026-12-02（第 1 阶段完成）
 
 ## 当前状态
 
-- **当前阶段**：第 0 阶段已完成 → 准备进入 **第 1 阶段（UI 规范与架构设计）**
+- **当前阶段**：第 1 阶段已完成 → 准备进入 **第 2 阶段（工程配置与导航骨架）**
 - **已完成步骤**：
-  - 步骤 0.1（规范建档、`.gitignore`、本机工具链与模拟器检查）
-  - 步骤 0.2（保存登录流程参考图、审查本地 `NeteaseCloudMusicApi` v4.8.9 源码与 279 个模块清单）
-  - 步骤 0.3（`curl` 实测全部 24 个接口、验证 VIP 试听/URL 过期/歌单截断/HTTPS 与 `?param=` 图片裁剪，输出 `Docs/API_DOCUMENTATION.md` 初稿）
-- **下一步**：第 1 阶段 · 步骤 1.1（逐张审查 `Spotify截图/` 实机截图与 `login_flow_reference.jpg`，编写 `Docs/UI_SPEC.md` 视觉规范与页面清单）
+  - 第 0 阶段全部完成（0.1 ~ 0.3）
+  - 步骤 1.1（逐张审查全部 25 张截图，编写 `Docs/UI_SPEC.md`）
+  - 步骤 1.2（编写 `Docs/ARCHITECTURE.md`、`Docs/LEARNING_ROADMAP.md`、`Docs/DEVELOPMENT_LOG.md` 初稿）
+- **下一步**：第 2 阶段 · 步骤 2.1（由你按逐步操作清单在 Xcode 手动完成工程基础配置：最低版本 iOS 15.0、移除 `Main.storyboard`、关闭 `ENABLE_USER_SCRIPT_SANDBOXING`、配置最小 ATS `NSAllowsLocalNetworking`）
 
 ---
 
@@ -35,8 +35,13 @@
   - [x] 0.1 创建 `AGENTS.md`、`Docs/PROGRESS.md`、`.gitignore` 并完成环境检查
   - [x] 0.2 审查本地 `NeteaseCloudMusicApi` 源码与真实接口模块清单（279 个模块，第 7.3 节 23 个核心接口 + `/register/anonimous` 全部存在）
   - [x] 0.3 启动本地 API，使用 `curl` 实测全部 24 个接口与边界问题，输出 `Docs/API_DOCUMENTATION.md` 初稿
-- [ ] **第 1 阶段：UI 规范与架构设计**
+- [x] **第 1 阶段：UI 规范与架构设计**
+  - [x] 1.1 审查全部截图并编写 `Docs/UI_SPEC.md`（色值/字体/间距/圆角 Token、截图映射与缺失项）
+  - [x] 1.2 编写 `Docs/ARCHITECTURE.md`（MVC+Service+Manager 架构、导航流、核心调用链）、`Docs/LEARNING_ROADMAP.md` 与 `Docs/DEVELOPMENT_LOG.md` 初稿
 - [ ] **第 2 阶段：工程配置与导航骨架**
+  - [ ] 2.1 Xcode 手动配置（iOS 15.0、移除 Storyboard、关闭 User Script Sandboxing、配置最小 ATS）
+  - [ ] 2.2 创建 `Podfile`、`Config/Config.example.xcconfig`、`Config/Secrets.xcconfig` 并执行 `pod install`
+  - [ ] 2.3 搭建纯代码启动入口（`SceneDelegate`、`SCAppCoordinator`）与空导航骨架并编译验收
 - [ ] **第 3 阶段：基础 UI（Mock 壳）**
 - [ ] **第 4 阶段：Model 与网络层（接入真实 API）**
 - [ ] **第 5 阶段：WCDB 数据库持久化**
