@@ -1,15 +1,14 @@
 # 项目开发进度（PROGRESS）
 
-> 最后更新：2026-12-02（第 2 阶段完成）
+> 最后更新：2026-12-02（第 3 阶段 · 步骤 3.1）
 
 ## 当前状态
 
-- **当前阶段**：第 2 阶段已完成 → 准备进入 **第 3 阶段（基础 UI 壳 · Mock 数据驱动）**
+- **当前阶段**：第 3 阶段（基础 UI 壳 · Mock 数据驱动）
 - **已完成步骤**：
-  - 第 0 阶段全部完成（0.1 ~ 0.3）
-  - 第 1 阶段全部完成（1.1 ~ 1.2）
-  - 第 2 阶段全部完成（2.1 工程配置、2.2 Podfile 与 xcconfig、2.3 纯代码启动入口与 `SCAppCoordinator` 空导航骨架，已在 `iPhone 18 Pro` 模拟器编译并启动验收）
-- **下一步**：第 3 阶段 · 步骤 3.1（建立设计 Token 与基础工具：`SCTheme`、`SCConstants`、`SCToast`，并同步补全第 2 阶段 `Docs/FILE_GUIDE.md` 与 `Docs/DEVELOPMENT_LOG.md`）
+  - 第 0 ~ 2 阶段全部完成
+  - 步骤 3.1（新增 `SCTheme` 设计 Token、`SCToast` 全局提示工具与 `Docs/FILE_GUIDE.md`，编译验收通过）
+- **下一步**：第 3 阶段 · 步骤 3.2（生成原创暗紫演唱会剪影背景图加入 `Assets.xcassets`，按 `login_flow_reference.jpg` 图 1~2 实现深色启动页与 `SCLoginWelcomeViewController` 登录欢迎页，含「以游客身份继续」与 Google/Apple/Facebook 占位 Toast）
 
 ---
 
@@ -43,7 +42,7 @@
   - [x] 2.2 创建 `Podfile`、`Config/Config.example.xcconfig`、`Config/Secrets.xcconfig` 并执行 `pod install`（5 个 Pod 全量编译通过）
   - [x] 2.3 搭建纯代码启动入口（`SceneDelegate`、`SCAppCoordinator`）与空导航骨架并编译+启动验收
 - [ ] **第 3 阶段：基础 UI（Mock 壳）**
-  - [ ] 3.1 设计 Token 与基础工具（`SCTheme`、`SCConstants`、`SCToast`）+ 第 2 阶段文档同步
+  - [x] 3.1 设计 Token 与基础工具（`SCTheme`、`SCToast`）+ `Docs/FILE_GUIDE.md` 初稿
   - [ ] 3.2 启动页美化与登录欢迎页（按 `login_flow_reference.jpg` 图 1~2，含原创暗紫演唱会背景图与渐变）
   - [ ] 3.3 注册页与邮箱登录页（按图 3 极简双输入框，带显隐切换与表单校验）
   - [ ] 3.4 主容器骨架（`SCDrawerContainerVC` + `SCMainTabBarController` 5 Tab + 创建(+) 浮层 + 悬浮 `SCMiniPlayerView`）
