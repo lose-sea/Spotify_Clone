@@ -3,11 +3,18 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 110;
+	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		7DEAE6B40DDF50EF4161B61B /* Pods_SpotifyClone.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DCB8826C6AF352D8006404A5 /* Pods_SpotifyClone.framework */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
+		530130775790C55444EC98E2 /* Pods-SpotifyClone.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-SpotifyClone.release.xcconfig"; path = "Target Support Files/Pods-SpotifyClone/Pods-SpotifyClone.release.xcconfig"; sourceTree = "<group>"; };
 		54FF8C4230BEE750003B5060 /* SpotifyClone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SpotifyClone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DCB8826C6AF352D8006404A5 /* Pods_SpotifyClone.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_SpotifyClone.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		F034D280796AA7D0A0F7BD43 /* Pods-SpotifyClone.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-SpotifyClone.debug.xcconfig"; path = "Target Support Files/Pods-SpotifyClone/Pods-SpotifyClone.debug.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -35,16 +42,29 @@
 		54FF8C3F30BEE750003B5060 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				7DEAE6B40DDF50EF4161B61B /* Pods_SpotifyClone.framework in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		52C1C475304C3609EC3357A4 /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				F034D280796AA7D0A0F7BD43 /* Pods-SpotifyClone.debug.xcconfig */,
+				530130775790C55444EC98E2 /* Pods-SpotifyClone.release.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
 		54FF8C3930BEE750003B5060 = {
 			isa = PBXGroup;
 			children = (
 				54FF8C4430BEE750003B5060 /* SpotifyClone */,
 				54FF8C4330BEE750003B5060 /* Products */,
+				52C1C475304C3609EC3357A4 /* Pods */,
+				6E84C98657FF1044048B8858 /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -56,6 +76,14 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		6E84C98657FF1044048B8858 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				DCB8826C6AF352D8006404A5 /* Pods_SpotifyClone.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -63,11 +91,15 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 54FF8C5A30BEE751003B5060 /* Build configuration list for PBXNativeTarget "SpotifyClone" */;
 			buildPhases = (
+				46046A5DB541705377FFEFA9 /* [CP] Check Pods Manifest.lock */,
 				54FF8C3E30BEE750003B5060 /* Sources */,
 				54FF8C3F30BEE750003B5060 /* Frameworks */,
 				54FF8C4030BEE750003B5060 /* Resources */,
+				EEDB8E74A027FE81E3BA5284 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
+			);
+			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
 				54FF8C4430BEE750003B5060 /* SpotifyClone */,
@@ -118,6 +150,48 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		46046A5DB541705377FFEFA9 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-SpotifyClone-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		EEDB8E74A027FE81E3BA5284 /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-SpotifyClone/Pods-SpotifyClone-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-SpotifyClone/Pods-SpotifyClone-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-SpotifyClone/Pods-SpotifyClone-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		54FF8C3E30BEE750003B5060 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -127,8 +201,9 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		54FF8C5B30BEE751003B5060 /* Debug configuration for PBXNativeTarget "SpotifyClone" */ = {
+		54FF8C5B30BEE751003B5060 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F034D280796AA7D0A0F7BD43 /* Pods-SpotifyClone.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -153,8 +228,9 @@
 			};
 			name = Debug;
 		};
-		54FF8C5C30BEE751003B5060 /* Release configuration for PBXNativeTarget "SpotifyClone" */ = {
+		54FF8C5C30BEE751003B5060 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 530130775790C55444EC98E2 /* Pods-SpotifyClone.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -179,7 +255,7 @@
 			};
 			name = Release;
 		};
-		54FF8C5D30BEE751003B5060 /* Debug configuration for PBXProject "SpotifyClone" */ = {
+		54FF8C5D30BEE751003B5060 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -240,7 +316,7 @@
 			};
 			name = Debug;
 		};
-		54FF8C5E30BEE751003B5060 /* Release configuration for PBXProject "SpotifyClone" */ = {
+		54FF8C5E30BEE751003B5060 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -301,21 +377,20 @@
 		54FF8C3D30BEE750003B5060 /* Build configuration list for PBXProject "SpotifyClone" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				54FF8C5D30BEE751003B5060 /* Debug configuration for PBXProject "SpotifyClone" */,
-				54FF8C5E30BEE751003B5060 /* Release configuration for PBXProject "SpotifyClone" */,
+				54FF8C5D30BEE751003B5060 /* Debug */,
+				54FF8C5E30BEE751003B5060 /* Release */,
 			);
 			defaultConfigurationName = Release;
 		};
 		54FF8C5A30BEE751003B5060 /* Build configuration list for PBXNativeTarget "SpotifyClone" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				54FF8C5B30BEE751003B5060 /* Debug configuration for PBXNativeTarget "SpotifyClone" */,
-				54FF8C5C30BEE751003B5060 /* Release configuration for PBXNativeTarget "SpotifyClone" */,
+				54FF8C5B30BEE751003B5060 /* Debug */,
+				54FF8C5C30BEE751003B5060 /* Release */,
 			);
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};
 	rootObject = 54FF8C3A30BEE750003B5060 /* Project object */;
-	validationLevel = 1;
 }

@@ -1,0 +1,10 @@
+// SpotifyClone 环境配置模板（提交至 Git）
+// 使用方法：复制本文件为 Config/Secrets.xcconfig（已被 .gitignore 忽略）后按需修改。
+//
+// 注意：.xcconfig 语法会把双斜杠 `//` 识别为注释！
+// 因此 URL 必须写作 `http:/$()/...`，构建期 `$()` 展开为空字符串，最终结果为 `http://localhost:3000`。
+//
+// 模拟器使用本机地址：http:/$()/localhost:3000
+// 真机调试请改为 Mac 局域网 IP（通过 `ipconfig getifaddr en0` 查看）：http:/$()/192.168.x.x:3000
+
+SC_API_BASE_URL = http:/$()/localhost:3000

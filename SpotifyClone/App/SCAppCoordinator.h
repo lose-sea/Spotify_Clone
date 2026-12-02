@@ -1,0 +1,33 @@
+//
+//  SCAppCoordinator.h
+//  SpotifyClone
+//
+//  负责管理应用顶层窗口（UIWindow）的根视图切换：
+//  在「登录/注册流程」与「主界面（抽屉 + 5 Tab 栏）」之间解耦切换，
+//  避免在 SceneDelegate 或各个业务 Controller 中散落 rootViewController 切换逻辑。
+//
+
+#import <UIKit/UIKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface SCAppCoordinator : NSObject
+
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+
+/// 指定初始化方法：注入由 SceneDelegate 创建的主窗口
+- (instancetype)initWithWindow:(UIWindow *)window NS_DESIGNATED_INITIALIZER;
+
+/// 应用启动入口：根据当前登录态决定展示登录流或主界面
+- (void)start;
+
+/// 切换到登录欢迎流（未登录或退出登录时调用）
+- (void)showLoginFlowAnimated:(BOOL)animated;
+
+/// 切换到主界面 5 Tab 容器（邮箱登录、注册成功或游客进入时调用）
+- (void)showMainInterfaceAnimated:(BOOL)animated;
+
+@end
+
+NS_ASSUME_NONNULL_END
