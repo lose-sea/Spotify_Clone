@@ -20,15 +20,11 @@
 #import <Masonry/Masonry.h>
 #import <SDWebImage/SDWebImage.h>
 
-@interface SCSearchViewController () <UITextFieldDelegate, UICollectionViewDataSource, UICollectionViewDelegate, UITableViewDataSource, UITableViewDelegate>
+@interface SCSearchViewController () <UISearchBarDelegate, UICollectionViewDataSource, UICollectionViewDelegate, UITableViewDataSource, UITableViewDelegate>
 
 @property (nonatomic, strong) SCSearchService *searchService;
 @property (nonatomic, strong) UIButton *avatarButton;
-@property (nonatomic, strong) UITextField *searchField;
-@property (nonatomic, strong) UIImageView *searchIconView;
-@property (nonatomic, strong) UIButton *clearFieldButton;
-@property (nonatomic, strong) UIButton *cancelButton;
-@property (nonatomic, strong) MASConstraint *searchFieldRightConstraint;
+@property (nonatomic, strong) UISearchBar *searchBar;
 
 @property (nonatomic, strong) UICollectionView *browseCollectionView;
 @property (nonatomic, strong) UIView *searchPanelView;
@@ -43,7 +39,6 @@
 @property (nonatomic, assign) SCSearchType currentType;
 @property (nonatomic, assign) NSInteger currentOffset;
 @property (nonatomic, assign) BOOL hasMore;
-@property (nonatomic, assign) BOOL isSearchActive;
 @property (nonatomic, assign) BOOL isShowingResults;
 @property (nonatomic, assign) BOOL isLoadingPage;
 @property (nonatomic, assign) NSUInteger searchToken;
@@ -78,7 +73,6 @@
     [self setupHeaderAndSearchBar];
     [self setupBrowseGrid];
     [self setupSearchPanel];
-    [self applySearchBarAppearanceForActive:NO];
     [self refreshAvatar];
     [self loadHistory];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshAvatar) name:SCUserDidChangeNotification object:nil];
@@ -113,48 +107,28 @@
     titleLabel.font = [SCTheme pageTitleFont];
     titleLabel.textColor = [SCTheme textPrimaryColor];
 
-    _searchField = [[UITextField alloc] init];
-    _searchField.delegate = self;
-    _searchField.tintColor = [SCTheme brandGreenColor];
-    _searchField.font = [SCTheme bodyBoldFont];
-    _searchField.layer.cornerRadius = 8.0;
-    _searchField.returnKeyType = UIReturnKeySearch;
-    _searchField.enablesReturnKeyAutomatically = YES;
-    // 关闭自动纠错/拼写检查/首字母大写，避免搜索歌手名或拼音被系统误改
-    _searchField.autocorrectionType = UITextAutocorrectionTypeNo;
-    _searchField.spellCheckingType = UITextSpellCheckingTypeNo;
-    _searchField.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    _searchField.clearButtonMode = UITextFieldViewModeNever;
-    [_searchField addTarget:self action:@selector(handleTextChanged) forControlEvents:UIControlEventEditingChanged];
+    // 使用系统原生 UISearchBar，保持默认 autocorrectionType 以完整支持中文拼音候选词上屏，
+    // 且避免在输入开始时动态修改属性/约束打断输入法会话
+    _searchBar = [[UISearchBar alloc] init];
+    _searchBar.delegate = self;
+    _searchBar.searchBarStyle = UISearchBarStyleMinimal;
+    _searchBar.placeholder = @"想听什么？";
+    _searchBar.tintColor = [SCTheme brandGreenColor];
+    _searchBar.barStyle = UIBarStyleBlack;
+    _searchBar.autocorrectionType = UITextAutocorrectionTypeDefault;
+    _searchBar.spellCheckingType = UITextSpellCheckingTypeDefault;
+    _searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    [_searchBar setValue:@"取消" forKey:@"cancelButtonText"];
 
-    UIView *leftBox = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 38.0, 44.0)];
-    _searchIconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
-    _searchIconView.frame = CGRectMake(12.0, 12.0, 20.0, 20.0);
-    [leftBox addSubview:_searchIconView];
-    _searchField.leftView = leftBox;
-    _searchField.leftViewMode = UITextFieldViewModeAlways;
-
-    // 自定义清除按钮（深浅两种输入框态都清晰可见，且清空时不收起键盘）
-    _clearFieldButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    _clearFieldButton.frame = CGRectMake(0, 0, 38.0, 44.0);
-    [_clearFieldButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
-    _clearFieldButton.tintColor = [SCTheme textSecondaryColor];
-    _clearFieldButton.hidden = YES;
-    [_clearFieldButton addTarget:self action:@selector(handleClearFieldTap) forControlEvents:UIControlEventTouchUpInside];
-    _searchField.rightView = _clearFieldButton;
-    _searchField.rightViewMode = UITextFieldViewModeAlways;
-
-    _cancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_cancelButton setTitle:@"取消" forState:UIControlStateNormal];
-    [_cancelButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
-    _cancelButton.titleLabel.font = [SCTheme subheadlineBoldFont];
-    _cancelButton.hidden = YES;
-    [_cancelButton addTarget:self action:@selector(handleCancelSearch) forControlEvents:UIControlEventTouchUpInside];
+    UITextField *tf = _searchBar.searchTextField;
+    tf.backgroundColor = [SCTheme cardColor];
+    tf.textColor = [SCTheme textPrimaryColor];
+    tf.font = [SCTheme bodyFont];
+    tf.leftView.tintColor = [SCTheme textSecondaryColor];
 
     [self.view addSubview:_avatarButton];
     [self.view addSubview:titleLabel];
-    [self.view addSubview:_searchField];
-    [self.view addSubview:_cancelButton];
+    [self.view addSubview:_searchBar];
 
     [_avatarButton mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(10.0);
@@ -165,35 +139,12 @@
         make.centerY.equalTo(_avatarButton);
         make.left.equalTo(_avatarButton.mas_right).offset(12.0);
     }];
-    [_cancelButton mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.right.equalTo(self.view).offset(-SCMarginHorizontal);
-        make.centerY.equalTo(_searchField);
-        make.width.mas_equalTo(44.0);
+    [_searchBar mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(_avatarButton.mas_bottom).offset(8.0);
+        make.left.equalTo(self.view).offset(8.0);
+        make.right.equalTo(self.view).offset(-8.0);
+        make.height.mas_equalTo(52.0);
     }];
-    [_searchField mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(_avatarButton.mas_bottom).offset(14.0);
-        make.left.equalTo(self.view).offset(SCMarginHorizontal);
-        self.searchFieldRightConstraint = make.right.equalTo(self.view).offset(-SCMarginHorizontal);
-        make.height.mas_equalTo(46.0);
-    }];
-}
-
-/// 对照实机截图：未激活为白底搜索条（411af25c...jpg），激活输入态为深灰底白字（88c89029...jpg）
-- (void)applySearchBarAppearanceForActive:(BOOL)active {
-    if (active) {
-        self.searchField.backgroundColor = [SCTheme cardColor];
-        self.searchField.textColor = [SCTheme textPrimaryColor];
-        self.searchIconView.tintColor = [SCTheme textSecondaryColor];
-        self.searchField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"想听什么？"
-                                                                                 attributes:@{NSForegroundColorAttributeName: [SCTheme textSecondaryColor]}];
-    } else {
-        self.searchField.backgroundColor = [SCTheme textPrimaryColor];
-        self.searchField.textColor = [SCTheme pureBlackColor];
-        self.searchIconView.tintColor = [SCTheme pureBlackColor];
-        self.searchField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"想听什么？"
-                                                                                 attributes:@{NSForegroundColorAttributeName: [SCTheme cardHighlightColor]}];
-    }
-    self.clearFieldButton.hidden = !(active && self.searchField.text.length > 0);
 }
 
 - (void)setupBrowseGrid {
@@ -202,7 +153,7 @@
     flow.itemSize = CGSizeMake(cardW, 92.0);
     flow.minimumLineSpacing = 12.0;
     flow.minimumInteritemSpacing = 12.0;
-    flow.sectionInset = UIEdgeInsetsMake(16.0, SCMarginHorizontal, SCMiniPlayerHeight + 30.0, SCMarginHorizontal);
+    flow.sectionInset = UIEdgeInsetsMake(12.0, SCMarginHorizontal, SCMiniPlayerHeight + 30.0, SCMarginHorizontal);
 
     _browseCollectionView = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:flow];
     _browseCollectionView.backgroundColor = [SCTheme backgroundColor];
@@ -212,7 +163,7 @@
     [self.view addSubview:_browseCollectionView];
 
     [_browseCollectionView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(_searchField.mas_bottom).offset(8.0);
+        make.top.equalTo(_searchBar.mas_bottom).offset(4.0);
         make.left.right.bottom.equalTo(self.view);
     }];
 }
@@ -223,7 +174,7 @@
     _searchPanelView.hidden = YES;
     [self.view addSubview:_searchPanelView];
     [_searchPanelView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(_searchField.mas_bottom).offset(8.0);
+        make.top.equalTo(_searchBar.mas_bottom).offset(4.0);
         make.left.right.bottom.equalTo(self.view);
     }];
 
@@ -292,7 +243,7 @@
     }];
 }
 
-#pragma mark - Search Logic (中文拼音输入保护 + 350ms 防抖 + 任务令牌去重)
+#pragma mark - Search Logic
 
 - (void)loadHistory {
     __weak typeof(self) weakSelf = self;
@@ -304,35 +255,11 @@
     }];
 }
 
-- (void)handleTextChanged {
-    self.clearFieldButton.hidden = !(self.isSearchActive && self.searchField.text.length > 0);
-
-    // 关键修复：中文/日文输入法正在拼写候选词（markedTextRange 非空）时绝不触发防抖搜索，
-    // 防止拼音过程频繁刷新干扰候选词栏或发无效拼音请求
-    if (self.searchField.markedTextRange != nil) {
-        return;
-    }
-
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerDebouncedSearch) object:nil];
-    NSString *text = [self.searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (text.length == 0) {
-        self.searchToken += 1;
-        [self.searchService cancelCurrentSearch];
-        [self.loadingView stopAnimating];
-        self.isShowingResults = NO;
-        self.stateLabel.hidden = YES;
-        [self loadHistory];
-        [self.tableView reloadData];
-        return;
-    }
-    [self performSelector:@selector(triggerDebouncedSearch) withObject:nil afterDelay:0.35];
-}
-
 - (void)triggerDebouncedSearch {
-    if (self.searchField.markedTextRange != nil) {
+    if (self.searchBar.searchTextField.markedTextRange != nil) {
         return;
     }
-    NSString *kw = [self.searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *kw = [self.searchBar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (kw.length == 0) return;
     [self executeSearchForKeyword:kw reset:YES saveHistory:NO];
 }
@@ -384,52 +311,10 @@
 }
 
 - (void)enterSearchMode {
-    if (self.isSearchActive) return;
-    self.isSearchActive = YES;
     self.searchPanelView.hidden = NO;
     self.browseCollectionView.hidden = YES;
-    self.cancelButton.hidden = NO;
-    [self applySearchBarAppearanceForActive:YES];
-
-    self.searchFieldRightConstraint.mas_equalTo(-68.0);
-    [UIView animateWithDuration:0.2 animations:^{
-        [self.view layoutIfNeeded];
-    }];
+    [self.searchBar setShowsCancelButton:YES animated:YES];
     [self loadHistory];
-}
-
-- (void)handleClearFieldTap {
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerDebouncedSearch) object:nil];
-    self.searchToken += 1;
-    [self.searchService cancelCurrentSearch];
-    [self.loadingView stopAnimating];
-    self.searchField.text = @"";
-    self.clearFieldButton.hidden = YES;
-    self.isShowingResults = NO;
-    self.stateLabel.hidden = YES;
-    [self loadHistory];
-    [self.tableView reloadData];
-}
-
-- (void)handleCancelSearch {
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerDebouncedSearch) object:nil];
-    self.searchToken += 1;
-    [self.view endEditing:YES];
-    [self.searchService cancelCurrentSearch];
-    [self.loadingView stopAnimating];
-
-    self.isSearchActive = NO;
-    self.searchField.text = @"";
-    self.isShowingResults = NO;
-    self.searchPanelView.hidden = YES;
-    self.browseCollectionView.hidden = NO;
-    self.cancelButton.hidden = YES;
-    [self applySearchBarAppearanceForActive:NO];
-
-    self.searchFieldRightConstraint.mas_equalTo(-SCMarginHorizontal);
-    [UIView animateWithDuration:0.2 animations:^{
-        [self.view layoutIfNeeded];
-    }];
 }
 
 - (void)handleTypeChipTap:(UIButton *)sender {
@@ -450,20 +335,53 @@
 
 - (void)handleAvatarTap { if (self.onAvatarTap) self.onAvatarTap(); }
 
-#pragma mark - UITextFieldDelegate
+#pragma mark - UISearchBarDelegate
 
-- (void)textFieldDidBeginEditing:(UITextField *)textField {
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar {
     [self enterSearchMode];
 }
 
-- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    // 中文拼音拼写中（markedTextRange 非空）不触发网络防抖，不干扰输入法候选栏
+    if (searchBar.searchTextField.markedTextRange != nil) {
+        return;
+    }
+
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerDebouncedSearch) object:nil];
-    [textField resignFirstResponder];
-    NSString *kw = [textField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *trimmed = [searchText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        self.searchToken += 1;
+        [self.searchService cancelCurrentSearch];
+        [self.loadingView stopAnimating];
+        self.isShowingResults = NO;
+        self.stateLabel.hidden = YES;
+        [self loadHistory];
+        [self.tableView reloadData];
+        return;
+    }
+    [self performSelector:@selector(triggerDebouncedSearch) withObject:nil afterDelay:0.4];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerDebouncedSearch) object:nil];
+    [searchBar resignFirstResponder];
+    NSString *kw = [searchBar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (kw.length > 0) {
         [self executeSearchForKeyword:kw reset:YES saveHistory:YES];
     }
-    return YES;
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerDebouncedSearch) object:nil];
+    self.searchToken += 1;
+    [searchBar resignFirstResponder];
+    [searchBar setShowsCancelButton:NO animated:YES];
+    searchBar.text = @"";
+    [self.searchService cancelCurrentSearch];
+    [self.loadingView stopAnimating];
+    self.isShowingResults = NO;
+    self.searchPanelView.hidden = YES;
+    self.browseCollectionView.hidden = NO;
 }
 
 #pragma mark - Browse Grid (UICollectionView)
@@ -498,8 +416,7 @@
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     NSString *catName = self.browseCategories[indexPath.item][@"title"];
     [self enterSearchMode];
-    self.searchField.text = catName;
-    self.clearFieldButton.hidden = NO;
+    self.searchBar.text = catName;
     self.currentType = SCSearchTypePlaylist;
     [self updateTypeChipStyles];
     [self executeSearchForKeyword:catName reset:YES saveHistory:YES];
@@ -616,12 +533,11 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    [self.view endEditing:YES];
+    [self.searchBar resignFirstResponder];
 
     if (!self.isShowingResults) {
         NSString *kw = self.searchHistory[indexPath.row];
-        self.searchField.text = kw;
-        self.clearFieldButton.hidden = NO;
+        self.searchBar.text = kw;
         [self executeSearchForKeyword:kw reset:YES saveHistory:YES];
         return;
     }
