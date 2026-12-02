@@ -1,6 +1,6 @@
 # 项目开发进度（PROGRESS）
 
-> 最后更新：2026-12-02（第 3 阶段 · 步骤 3.2）
+> 最后更新：2026-12-02（第 3 阶段 · 步骤 3.3）
 
 ## 当前状态
 
@@ -8,8 +8,9 @@
 - **已完成步骤**：
   - 第 0 ~ 2 阶段全部完成
   - 步骤 3.1（`SCTheme`、`SCToast`、`Docs/FILE_GUIDE.md`）
-  - 步骤 3.2（`login_hero_bg` 暗紫氛围背景图、`SCLoginWelcomeViewController` 登录欢迎页，含三圆形占位钮与游客进入，`SCAppCoordinator` 全面切用 `SCTheme` 并在 `iPhone 18 Pro` 启动验收）
-- **下一步**：第 3 阶段 · 步骤 3.3（严格按 `login_flow_reference.jpg` 图 3 实现 `SCRegisterViewController` 注册页与 `SCEmailLoginViewController` 邮箱登录页，支持密码显隐切换与表单校验，接入 `SCAppCoordinator` 导航栈）
+  - 步骤 3.2（`login_hero_bg` 暗紫氛围背景图、`SCLoginWelcomeViewController` 登录欢迎页）
+  - 步骤 3.3（`SCEmailAuthViewController` 邮箱注册/登录复用页、表单校验与密码显隐切换，接入 `SCAppCoordinator` 编译启动验收）
+- **下一步**：第 3 阶段 · 步骤 3.4（搭建主界面核心容器：`SCMainTabBarController` 5 Tab + 点「创建(+)」底部弹出新建歌单浮层 + 全局悬浮 `SCMiniPlayerView` 壳）
 
 ---
 
@@ -45,7 +46,7 @@
 - [ ] **第 3 阶段：基础 UI（Mock 壳）**
   - [x] 3.1 设计 Token 与基础工具（`SCTheme`、`SCToast`）+ `Docs/FILE_GUIDE.md` 初稿
   - [x] 3.2 登录欢迎页 `SCLoginWelcomeViewController`（按 `login_flow_reference.jpg` 图 2，含暗紫舞台光效背景图、`CAGradientLayer` 融黑、三圆形占位钮与游客入口）
-  - [ ] 3.3 注册页与邮箱登录页（按图 3 极简双输入框，带显隐切换与表单校验）
+  - [x] 3.3 注册页与邮箱登录页 `SCEmailAuthViewController`（按图 3 极简双输入框，带显隐切换与表单校验）
   - [ ] 3.4 主容器骨架（`SCDrawerContainerVC` + `SCMainTabBarController` 5 Tab + 创建(+) 浮层 + 悬浮 `SCMiniPlayerView`）
   - [ ] 3.5 Mock 数据层 `SCMockDataManager` 与首页 `SCHomeVC`（`CompositionalLayout` + 顶部 5 Chip）
   - [ ] 3.6 侧边抽屉 `SCSideDrawerVC`（手势拖动、遮罩、菜单项）

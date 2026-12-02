@@ -38,3 +38,17 @@
   1. 任意线程调用均自动检测 `[NSThread isMainThread]`，非主线程切回主队列再操作 UIKit。
   2. 通过 `UIApplication.sharedApplication.connectedScenes` 查找当前激活的 `UIWindow`（取代已废弃的 `keyWindow`）。
   3. 通过固定 `tag` 替换已有提示防堆叠，使用 Masonry 对齐 `safeAreaLayoutGuideBottom` 上方 72pt（避让 TabBar），2 秒后弱引用淡出移除。
+
+---
+
+## 三、登录与认证界面模块（`SpotifyClone/Controllers/Login/`）
+
+### 5. `SCLoginWelcomeViewController.h` / `.m`
+- **所属模块**：登录欢迎页（参考 `login_flow_reference.jpg` 图 2）
+- **公开属性**：`onEmailLoginTap`、`onRegisterTap`、`onGuestContinueTap`（解耦回调，不直接依赖 `SCAppCoordinator`）。
+- **核心实现**：顶部 `UIImageView` 加载 `login_hero_bg`，在 `viewDidLayoutSubviews` 更新 `CAGradientLayer` 的 `frame` 平滑融进 `#121212`；底部控件自底向上用 Masonry 锚定 `safeAreaLayoutGuideBottom`；Google/Apple/Facebook 三圆形按钮点击统一走 `SCToast`。
+
+### 6. `SCEmailAuthViewController.h` / `.m`
+- **所属模块**：邮箱注册 / 登录页（参考 `login_flow_reference.jpg` 图 3）
+- **核心设计**：通过 `SCEmailAuthMode`（`Login` / `Register`）+ 指定初始化方法 `-initWithMode:` 复用同一套极简双输入框界面。
+- **关键交互**：`UITextFieldDelegate` 负责聚焦边框高亮、键盘 `Next` 切焦点与 `Done` 提交；点击眼形图标切换 `secureTextEntry` 并保持光标；行内校验邮箱格式与密码 ≥6 位后通过 `onAuthSubmit` 回调外层协调器（第 5 阶段无缝对接 WCDB 加盐哈希认证）。

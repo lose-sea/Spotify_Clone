@@ -5,6 +5,7 @@
 
 #import "SCAppCoordinator.h"
 #import "../Controllers/Login/SCLoginWelcomeViewController.h"
+#import "../Controllers/Login/SCEmailAuthViewController.h"
 #import "../Utils/SCTheme.h"
 #import "../Utils/SCToast.h"
 #import <Masonry/Masonry.h>
@@ -106,13 +107,32 @@
 
 - (void)showLoginFlowAnimated:(BOOL)animated {
     SCLoginWelcomeViewController *welcomeVC = [[SCLoginWelcomeViewController alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:welcomeVC];
+    nav.navigationBarHidden = YES;
 
     __weak typeof(self) weakSelf = self;
+    __weak UINavigationController *weakNav = nav;
+
+    void (^pushEmailAuth)(SCEmailAuthMode) = ^(SCEmailAuthMode mode) {
+        SCEmailAuthViewController *authVC = [[SCEmailAuthViewController alloc] initWithMode:mode];
+        authVC.onAuthSubmit = ^(NSString *email, NSString *password, SCEmailAuthMode submitMode) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            // 第 3 阶段为 UI 壳演示：自动取邮箱前缀作昵称并进入主界面；第 5 阶段将接入 WCDB 加盐哈希校验
+            NSString *nickname = [[email componentsSeparatedByString:@"@"] firstObject] ?: email;
+            [strongSelf showMainInterfaceAnimated:YES];
+            NSString *tip = (submitMode == SCEmailAuthModeRegister)
+                ? [NSString stringWithFormat:@"注册成功，欢迎 %@（Mock 壳）", nickname]
+                : [NSString stringWithFormat:@"登录成功，欢迎回来 %@（Mock 壳）", nickname];
+            [SCToast showMessage:tip];
+        };
+        [weakNav pushViewController:authVC animated:YES];
+    };
+
     welcomeVC.onEmailLoginTap = ^{
-        [SCToast showMessage:@"邮箱登录页将在步骤 3.3 接入"];
+        pushEmailAuth(SCEmailAuthModeLogin);
     };
     welcomeVC.onRegisterTap = ^{
-        [SCToast showMessage:@"邮箱注册页将在步骤 3.3 接入"];
+        pushEmailAuth(SCEmailAuthModeRegister);
     };
     welcomeVC.onGuestContinueTap = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -120,8 +140,6 @@
         [SCToast showMessage:@"已以游客身份进入 SpotifyClone"];
     };
 
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:welcomeVC];
-    nav.navigationBarHidden = YES;
     [self switchRootViewController:nav animated:animated];
 }
 
