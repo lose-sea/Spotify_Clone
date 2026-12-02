@@ -41,9 +41,11 @@
 /* Begin PBXFrameworksBuildPhase section */
 		54FF8C3F30BEE750003B5060 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
 			files = (
 				7DEAE6B40DDF50EF4161B61B /* Pods_SpotifyClone.framework in Frameworks */,
 			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
@@ -54,7 +56,6 @@
 				F034D280796AA7D0A0F7BD43 /* Pods-SpotifyClone.debug.xcconfig */,
 				530130775790C55444EC98E2 /* Pods-SpotifyClone.release.xcconfig */,
 			);
-			name = Pods;
 			path = Pods;
 			sourceTree = "<group>";
 		};
@@ -145,8 +146,10 @@
 /* Begin PBXResourcesBuildPhase section */
 		54FF8C4030BEE750003B5060 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
 			files = (
 			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
@@ -181,9 +184,13 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-SpotifyClone/Pods-SpotifyClone-resources-${CONFIGURATION}-input-files.xcfilelist",
 			);
+			inputPaths = (
+			);
 			name = "[CP] Copy Pods Resources";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-SpotifyClone/Pods-SpotifyClone-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -195,8 +202,10 @@
 /* Begin PBXSourcesBuildPhase section */
 		54FF8C3E30BEE750003B5060 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
 			files = (
 			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
@@ -380,6 +389,7 @@
 				54FF8C5D30BEE751003B5060 /* Debug */,
 				54FF8C5E30BEE751003B5060 /* Release */,
 			);
+			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 		54FF8C5A30BEE751003B5060 /* Build configuration list for PBXNativeTarget "SpotifyClone" */ = {
@@ -388,6 +398,7 @@
 				54FF8C5B30BEE751003B5060 /* Debug */,
 				54FF8C5C30BEE751003B5060 /* Release */,
 			);
+			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
