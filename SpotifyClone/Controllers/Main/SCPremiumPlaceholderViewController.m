@@ -4,80 +4,232 @@
 //
 
 #import "SCPremiumPlaceholderViewController.h"
+#import "../../Managers/SCUserManager.h"
 #import "../../Utils/SCTheme.h"
-#import "../../Utils/SCToast.h"
 #import <Masonry/Masonry.h>
+
+@interface SCPremiumPlaceholderViewController ()
+@property (nonatomic, strong) UIButton *avatarButton;
+@end
 
 @implementation SCPremiumPlaceholderViewController
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [SCTheme backgroundColor];
+    [self setupUI];
+    [self refreshAvatar];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshAvatar) name:SCUserDidChangeNotification object:nil];
+}
 
-    UIView *card = [[UIView alloc] init];
-    card.backgroundColor = [SCTheme surfaceElevatedColor];
-    card.layer.cornerRadius = SCCornerRadiusLarge;
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
 
-    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:44.0 weight:UIImageSymbolWeightBold];
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"waveform.circle.fill" withConfiguration:cfg]];
-    icon.tintColor = [SCTheme brandGreenColor];
+- (void)refreshAvatar {
+    SCUserModel *u = [SCUserManager sharedManager].currentUser;
+    [self.avatarButton setTitle:(u ? [u avatarInitial] : @"G") forState:UIControlStateNormal];
+    self.avatarButton.backgroundColor = u.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+}
 
-    UILabel *title = [[UILabel alloc] init];
-    title.text = @"Spotify Premium";
-    title.font = [SCTheme heroTitleFont];
-    title.textColor = [SCTheme textPrimaryColor];
-    title.textAlignment = NSTextAlignmentCenter;
-
-    UILabel *desc = [[UILabel alloc] init];
-    desc.text = @"本应用为 Objective-C / iOS 个人学习与界面还原项目，Premium 会员支付与订阅功能暂未支持。\n\n你可以免费使用本地网易云 API 搜索、播放、歌词同步、自建歌单与离线下载全部功能。";
-    desc.font = [SCTheme bodyFont];
-    desc.textColor = [SCTheme textSecondaryColor];
-    desc.textAlignment = NSTextAlignmentCenter;
-    desc.numberOfLines = 0;
-
-    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [btn setTitle:@"了解更多（暂未支持）" forState:UIControlStateNormal];
-    [btn setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
-    btn.titleLabel.font = [SCTheme bodyBoldFont];
-    btn.backgroundColor = [SCTheme brandGreenColor];
-    btn.layer.cornerRadius = 24.0;
-    [btn addTarget:self action:@selector(handleTap) forControlEvents:UIControlEventTouchUpInside];
-
-    [self.view addSubview:card];
-    [card addSubview:icon];
-    [card addSubview:title];
-    [card addSubview:desc];
-    [card addSubview:btn];
-
-    [card mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.centerY.equalTo(self.view.mas_safeAreaLayoutGuide).offset(-20.0);
-        make.left.equalTo(self.view).offset(20.0);
-        make.right.equalTo(self.view).offset(-20.0);
+- (void)setupUI {
+    // 顶部「头像 + Premium」栏（支持呼出侧边抽屉）
+    UIView *topHeader = [[UIView alloc] init];
+    topHeader.backgroundColor = [SCTheme backgroundColor];
+    [self.view addSubview:topHeader];
+    [topHeader mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop);
+        make.left.right.equalTo(self.view);
+        make.height.mas_equalTo(52.0);
     }];
-    [icon mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(card).offset(28.0);
-        make.centerX.equalTo(card);
+
+    self.avatarButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.avatarButton.layer.cornerRadius = SCHeaderAvatarSize * 0.5;
+    self.avatarButton.clipsToBounds = YES;
+    self.avatarButton.titleLabel.font = [SCTheme bodyBoldFont];
+    [self.avatarButton setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
+    [self.avatarButton addTarget:self action:@selector(handleAvatarTapped) forControlEvents:UIControlEventTouchUpInside];
+    [topHeader addSubview:self.avatarButton];
+
+    UILabel *pageTitle = [[UILabel alloc] init];
+    pageTitle.text = @"Premium";
+    pageTitle.font = [SCTheme pageTitleFont];
+    pageTitle.textColor = [SCTheme textPrimaryColor];
+    [topHeader addSubview:pageTitle];
+
+    [self.avatarButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(topHeader).offset(SCMarginHorizontal);
+        make.centerY.equalTo(topHeader);
+        make.size.mas_equalTo(CGSizeMake(SCHeaderAvatarSize, SCHeaderAvatarSize));
     }];
-    [title mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(icon.mas_bottom).offset(14.0);
-        make.left.equalTo(card).offset(20.0);
-        make.right.equalTo(card).offset(-20.0);
+    [pageTitle mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(self.avatarButton.mas_right).offset(12.0);
+        make.centerY.equalTo(self.avatarButton);
     }];
-    [desc mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(title.mas_bottom).offset(12.0);
-        make.left.right.equalTo(title);
+
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.showsVerticalScrollIndicator = NO;
+    scroll.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 36.0, 0);
+    [self.view addSubview:scroll];
+    [scroll mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(topHeader.mas_bottom);
+        make.left.right.bottom.equalTo(self.view);
     }];
-    [btn mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(desc.mas_bottom).offset(24.0);
-        make.left.equalTo(card).offset(24.0);
-        make.right.equalTo(card).offset(-24.0);
-        make.bottom.equalTo(card).offset(-28.0);
+
+    UIView *content = [[UIView alloc] init];
+    [scroll addSubview:content];
+    [content mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(scroll);
+        make.width.equalTo(scroll);
+    }];
+
+    // 1. 深绿 Hero 卡片（1:1 复刻 Spotify_product）
+    UIView *hero = [[UIView alloc] init];
+    hero.backgroundColor = [SCTheme colorWithHex:0x125C34 alpha:1.0];
+    hero.layer.cornerRadius = 16.0;
+    [content addSubview:hero];
+
+    UILabel *badge = [[UILabel alloc] init];
+    badge.text = @"SPOTIFY PREMIUM";
+    badge.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightBold];
+    badge.textColor = [SCTheme brandGreenColor];
+    [hero addSubview:badge];
+
+    UILabel *heroTitle = [[UILabel alloc] init];
+    heroTitle.text = @"畅享无广告音乐，\n随时随地离线收听。";
+    heroTitle.font = [UIFont systemFontOfSize:26.0 weight:UIFontWeightBold];
+    heroTitle.textColor = [SCTheme textPrimaryColor];
+    heroTitle.numberOfLines = 0;
+    [hero addSubview:heroTitle];
+
+    UIButton *tryBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    tryBtn.backgroundColor = [SCTheme textPrimaryColor];
+    [tryBtn setTitle:@"免费试用 Premium 1 个月" forState:UIControlStateNormal];
+    [tryBtn setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
+    tryBtn.titleLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightBold];
+    tryBtn.layer.cornerRadius = 24.0;
+    [tryBtn addTarget:self action:@selector(handlePlanTapped) forControlEvents:UIControlEventTouchUpInside];
+    [hero addSubview:tryBtn];
+
+    [hero mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(content).offset(12.0);
+        make.left.equalTo(content).offset(SCMarginHorizontal);
+        make.right.equalTo(content).offset(-SCMarginHorizontal);
+    }];
+    [badge mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.equalTo(hero).offset(20.0);
+    }];
+    [heroTitle mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(badge.mas_bottom).offset(10.0);
+        make.left.equalTo(hero).offset(20.0);
+        make.right.equalTo(hero).offset(-20.0);
+    }];
+    [tryBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(heroTitle.mas_bottom).offset(20.0);
+        make.left.equalTo(hero).offset(20.0);
+        make.right.equalTo(hero).offset(-20.0);
         make.height.mas_equalTo(48.0);
+        make.bottom.equalTo(hero).offset(-20.0);
+    }];
+
+    // 2. 个人 / 双人 / 家庭 3 张主题方案卡（保持美元演示价与粉/金/蓝配色）
+    UIStackView *plansStack = [[UIStackView alloc] init];
+    plansStack.axis = UILayoutConstraintAxisVertical;
+    plansStack.spacing = 14.0;
+    [content addSubview:plansStack];
+
+    [plansStack addArrangedSubview:[self buildPlanCardWithTitle:@"Premium 个人方案"
+                                                          price:@"$11.99 / 月"
+                                                           desc:@"• 无广告干扰畅听全部曲库\n• 下载音乐离线播放\n• 320kbps 高解析度音质"
+                                                    accentColor:[SCTheme colorWithHex:0xFFB4C8 alpha:1.0]]];
+    [plansStack addArrangedSubview:[self buildPlanCardWithTitle:@"Premium 双人方案"
+                                                          price:@"$16.99 / 月"
+                                                           desc:@"• 2 个独立 Premium 账号\n• 随时取消，无合约绑定"
+                                                    accentColor:[SCTheme colorWithHex:0xFFC864 alpha:1.0]]];
+    [plansStack addArrangedSubview:[self buildPlanCardWithTitle:@"Premium 家庭方案"
+                                                          price:@"$19.99 / 月"
+                                                           desc:@"• 最多支持 6 个独立账号\n• 专属 Spotify Kids 音乐体验"
+                                                    accentColor:[SCTheme colorWithHex:0xA5BBD1 alpha:1.0]]];
+
+    [plansStack mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(hero.mas_bottom).offset(22.0);
+        make.left.equalTo(content).offset(SCMarginHorizontal);
+        make.right.equalTo(content).offset(-SCMarginHorizontal);
+        make.bottom.equalTo(content).offset(-24.0);
     }];
 }
 
-- (void)handleTap {
-    [SCToast showMessage:@"Premium 订阅功能暂未支持"];
+- (UIView *)buildPlanCardWithTitle:(NSString *)title
+                             price:(NSString *)price
+                              desc:(NSString *)desc
+                       accentColor:(UIColor *)accent {
+    UIView *card = [[UIView alloc] init];
+    card.backgroundColor = [SCTheme surfaceElevatedColor];
+    card.layer.cornerRadius = 14.0;
+
+    UILabel *tLabel = [[UILabel alloc] init];
+    tLabel.text = title;
+    tLabel.font = [UIFont systemFontOfSize:19.0 weight:UIFontWeightBold];
+    tLabel.textColor = accent;
+    [card addSubview:tLabel];
+
+    UILabel *pLabel = [[UILabel alloc] init];
+    pLabel.text = price;
+    pLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+    pLabel.textColor = [SCTheme textPrimaryColor];
+    [card addSubview:pLabel];
+
+    UILabel *dLabel = [[UILabel alloc] init];
+    dLabel.text = desc;
+    dLabel.font = [UIFont systemFontOfSize:13.5];
+    dLabel.textColor = [SCTheme textSecondaryColor];
+    dLabel.numberOfLines = 0;
+    [card addSubview:dLabel];
+
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    btn.backgroundColor = accent;
+    [btn setTitle:@"了解方案" forState:UIControlStateNormal];
+    [btn setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
+    btn.titleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightBold];
+    btn.layer.cornerRadius = 20.0;
+    [btn addTarget:self action:@selector(handlePlanTapped) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:btn];
+
+    [tLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.equalTo(card).offset(18.0);
+    }];
+    [pLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.centerY.equalTo(tLabel);
+        make.right.equalTo(card).offset(-18.0);
+    }];
+    [dLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(tLabel.mas_bottom).offset(10.0);
+        make.left.equalTo(card).offset(18.0);
+        make.right.equalTo(card).offset(-18.0);
+    }];
+    [btn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(dLabel.mas_bottom).offset(14.0);
+        make.left.equalTo(card).offset(18.0);
+        make.right.equalTo(card).offset(-18.0);
+        make.height.mas_equalTo(40.0);
+        make.bottom.equalTo(card).offset(-16.0);
+    }];
+    return card;
+}
+
+#pragma mark - Actions
+
+- (void)handleAvatarTapped {
+    if (self.onAvatarTap) self.onAvatarTap();
+}
+
+- (void)handlePlanTapped {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Premium 演示提示"
+                                                                   message:@"当前为本地演示版，全部搜索、播放、歌词同步与离线下载功能均已免费开放，暂不涉及真实支付订阅。"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 @end

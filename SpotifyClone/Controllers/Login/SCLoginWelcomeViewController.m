@@ -4,14 +4,34 @@
 //
 
 #import "SCLoginWelcomeViewController.h"
+#import "../../Managers/SCUserManager.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCToast.h"
 #import <Masonry/Masonry.h>
 
-@interface SCLoginWelcomeViewController ()
+@interface SCLoginWelcomeViewController () <UITextFieldDelegate>
 
-@property (nonatomic, strong) UIImageView *heroImageView;
-@property (nonatomic, strong) CAGradientLayer *heroGradientLayer;
+@property (nonatomic, strong) CAGradientLayer *bgGradientLayer;
+@property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) UIView *cardView;
+
+// 顶部「登录 / 注册」切换栏 + 绿色短指示条
+@property (nonatomic, strong) UIButton *loginTabButton;
+@property (nonatomic, strong) UIButton *registerTabButton;
+@property (nonatomic, strong) UIView *tabIndicatorView;
+@property (nonatomic, strong) MASConstraint *indicatorLoginConstraint;
+@property (nonatomic, strong) MASConstraint *indicatorRegisterConstraint;
+@property (nonatomic, assign) BOOL isRegisterMode;
+
+// 表单输入框（注册态动态展开确认密码与选填邮箱）
+@property (nonatomic, strong) UIStackView *fieldsStackView;
+@property (nonatomic, strong) UITextField *usernameField;
+@property (nonatomic, strong) UITextField *passwordField;
+@property (nonatomic, strong) UITextField *confirmPasswordField;
+@property (nonatomic, strong) UITextField *emailField;
+@property (nonatomic, strong) UIButton *togglePasswordButton;
+@property (nonatomic, strong) UILabel *errorLabel;
+@property (nonatomic, strong) UIButton *submitButton;
 
 @end
 
@@ -24,231 +44,555 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [SCTheme backgroundColor];
-    [self setupHeroBackground];
-    [self setupContentViews];
+    [self setupBackgroundGradient];
+    [self setupUI];
+    [self updateModeUIAnimated:NO];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    // CALayer 不参与 Auto Layout，必须在 viewDidLayoutSubviews 中同步更新渐变层 frame
-    self.heroGradientLayer.frame = self.heroImageView.bounds;
+    self.bgGradientLayer.frame = self.view.bounds;
 }
 
-#pragma mark - UI Setup
+#pragma mark - 顶部 Spotify 深翠绿微光渐变
 
-- (void)setupHeroBackground {
-    self.heroImageView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"login_hero_bg"]];
-    self.heroImageView.contentMode = UIViewContentModeScaleAspectFill;
-    self.heroImageView.clipsToBounds = YES;
-    self.heroImageView.backgroundColor = [SCTheme colorWithHex:0x2B1447 alpha:1.0];
-    [self.view addSubview:self.heroImageView];
-
-    self.heroGradientLayer = [CAGradientLayer layer];
-    self.heroGradientLayer.colors = @[
-        (id)[UIColor clearColor].CGColor,
-        (id)[[SCTheme backgroundColor] colorWithAlphaComponent:0.28].CGColor,
-        (id)[[SCTheme backgroundColor] colorWithAlphaComponent:0.88].CGColor,
+- (void)setupBackgroundGradient {
+    self.bgGradientLayer = [CAGradientLayer layer];
+    self.bgGradientLayer.startPoint = CGPointMake(0.5, 0.0);
+    self.bgGradientLayer.endPoint = CGPointMake(0.5, 0.55);
+    self.bgGradientLayer.colors = @[
+        (id)[SCTheme colorWithHex:0x0B381F alpha:1.0].CGColor,
         (id)[SCTheme backgroundColor].CGColor
     ];
-    self.heroGradientLayer.locations = @[@0.0, @0.45, @0.80, @1.0];
-    self.heroGradientLayer.startPoint = CGPointMake(0.5, 0.0);
-    self.heroGradientLayer.endPoint = CGPointMake(0.5, 1.0);
-    [self.heroImageView.layer addSublayer:self.heroGradientLayer];
-
-    [self.heroImageView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.left.right.equalTo(self.view);
-        make.height.equalTo(self.view.mas_height).multipliedBy(0.52);
-    }];
+    [self.view.layer insertSublayer:self.bgGradientLayer atIndex:0];
 }
 
-- (void)setupContentViews {
-    // 1. 底部游客入口（锚定安全区底部，反向向上排布，确保各尺寸 iPhone 一屏完整不遮挡）
-    UIButton *guestButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [guestButton setTitle:@"以游客身份继续" forState:UIControlStateNormal];
-    [guestButton setTitleColor:[SCTheme textSecondaryColor] forState:UIControlStateNormal];
-    guestButton.titleLabel.font = [SCTheme subheadlineBoldFont];
-    [guestButton addTarget:self action:@selector(handleGuestTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:guestButton];
+#pragma mark - UI 搭建（参考 Spotify_MusicPlayer 单页卡片式设计）
 
-    [guestButton mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.centerX.equalTo(self.view);
-        make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideBottom).offset(-12.0);
-        make.height.mas_equalTo(44.0);
-    }];
+- (void)setupUI {
+    self.scrollView = [[UIScrollView alloc] init];
+    self.scrollView.showsVerticalScrollIndicator = NO;
+    self.scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [self.view addSubview:self.scrollView];
 
-    // 2. 第三方圆形占位入口（Google / Apple / Facebook，点击均提示暂未支持）
-    UIStackView *socialStack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self buildSocialButtonWithTag:101],
-        [self buildSocialButtonWithTag:102],
-        [self buildSocialButtonWithTag:103]
+    UIView *contentView = [[UIView alloc] init];
+    [self.scrollView addSubview:contentView];
+
+    UITapGestureRecognizer *tapBlank = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard)];
+    tapBlank.cancelsTouchesInView = NO;
+    [contentView addGestureRecognizer:tapBlank];
+
+    // 1. 顶部原版 Spotify 绿色声波 Logo + 标题 + 副标题
+    UIImageView *logoView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"SpotifyLogo"]];
+    logoView.contentMode = UIViewContentModeScaleAspectFit;
+    [contentView addSubview:logoView];
+
+    UILabel *appTitleLabel = [[UILabel alloc] init];
+    appTitleLabel.text = @"Spotify";
+    appTitleLabel.font = [UIFont systemFontOfSize:32.0 weight:UIFontWeightHeavy];
+    appTitleLabel.textColor = [SCTheme textPrimaryColor];
+    appTitleLabel.textAlignment = NSTextAlignmentCenter;
+    [contentView addSubview:appTitleLabel];
+
+    UILabel *subtitleLabel = [[UILabel alloc] init];
+    subtitleLabel.text = @"你的随身音乐宇宙";
+    subtitleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightRegular];
+    subtitleLabel.textColor = [SCTheme textSecondaryColor];
+    subtitleLabel.textAlignment = NSTextAlignmentCenter;
+    [contentView addSubview:subtitleLabel];
+
+    // 2. 居中大圆角登录/注册卡片
+    self.cardView = [[UIView alloc] init];
+    self.cardView.backgroundColor = [SCTheme surfaceElevatedColor];
+    self.cardView.layer.cornerRadius = 20.0;
+    self.cardView.layer.borderWidth = 0.8;
+    self.cardView.layer.borderColor = [SCTheme separatorColor].CGColor;
+    [contentView addSubview:self.cardView];
+
+    // 2a. 顶部「登录 / 注册」双 Tab + 绿色短指示条
+    UIView *tabHeader = [[UIView alloc] init];
+    [self.cardView addSubview:tabHeader];
+
+    self.loginTabButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.loginTabButton setTitle:@"登录" forState:UIControlStateNormal];
+    self.loginTabButton.titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightBold];
+    [self.loginTabButton addTarget:self action:@selector(switchToLoginMode) forControlEvents:UIControlEventTouchUpInside];
+    [tabHeader addSubview:self.loginTabButton];
+
+    self.registerTabButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.registerTabButton setTitle:@"注册" forState:UIControlStateNormal];
+    self.registerTabButton.titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightBold];
+    [self.registerTabButton addTarget:self action:@selector(switchToRegisterMode) forControlEvents:UIControlEventTouchUpInside];
+    [tabHeader addSubview:self.registerTabButton];
+
+    self.tabIndicatorView = [[UIView alloc] init];
+    self.tabIndicatorView.backgroundColor = [SCTheme brandGreenColor];
+    self.tabIndicatorView.layer.cornerRadius = 1.5;
+    [tabHeader addSubview:self.tabIndicatorView];
+
+    // 2b. 表单输入区域（UIStackView 自动根据注册/登录态展开或收起）
+    self.usernameField = [self buildFieldWithIcon:@"person"
+                                      placeholder:@"用户名（3-20 位字母、数字或下划线）"
+                                           secure:NO
+                                     keyboardType:UIKeyboardTypeASCIICapable
+                                    returnKeyType:UIReturnKeyNext];
+
+    self.passwordField = [self buildFieldWithIcon:@"lock"
+                                      placeholder:@"密码（至少 6 位）"
+                                           secure:YES
+                                     keyboardType:UIKeyboardTypeDefault
+                                    returnKeyType:UIReturnKeyDone];
+    self.togglePasswordButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.togglePasswordButton setImage:[UIImage systemImageNamed:@"eye.slash"] forState:UIControlStateNormal];
+    self.togglePasswordButton.tintColor = [SCTheme textSecondaryColor];
+    self.togglePasswordButton.frame = CGRectMake(0, 0, 44.0, 44.0);
+    [self.togglePasswordButton addTarget:self action:@selector(handleTogglePasswordVisibility) forControlEvents:UIControlEventTouchUpInside];
+    self.passwordField.rightView = self.togglePasswordButton;
+    self.passwordField.rightViewMode = UITextFieldViewModeAlways;
+
+    self.confirmPasswordField = [self buildFieldWithIcon:@"lock.rotation"
+                                             placeholder:@"再次确认密码"
+                                                  secure:YES
+                                            keyboardType:UIKeyboardTypeDefault
+                                           returnKeyType:UIReturnKeyNext];
+
+    self.emailField = [self buildFieldWithIcon:@"envelope"
+                                   placeholder:@"邮箱（选填）"
+                                        secure:NO
+                                  keyboardType:UIKeyboardTypeEmailAddress
+                                 returnKeyType:UIReturnKeyDone];
+
+    self.fieldsStackView = [[UIStackView alloc] initWithArrangedSubviews:@[
+        self.usernameField,
+        self.passwordField,
+        self.confirmPasswordField,
+        self.emailField
     ]];
-    socialStack.axis = UILayoutConstraintAxisHorizontal;
-    socialStack.alignment = UIStackViewAlignmentCenter;
-    socialStack.distribution = UIStackViewDistributionEqualSpacing;
-    socialStack.spacing = 28.0;
-    [self.view addSubview:socialStack];
+    self.fieldsStackView.axis = UILayoutConstraintAxisVertical;
+    self.fieldsStackView.spacing = 12.0;
+    [self.cardView addSubview:self.fieldsStackView];
 
-    [socialStack mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.centerX.equalTo(self.view);
-        make.bottom.equalTo(guestButton.mas_top).offset(-18.0);
-        make.height.mas_equalTo(48.0);
+    // 2c. 行内错误提示
+    self.errorLabel = [[UILabel alloc] init];
+    self.errorLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+    self.errorLabel.textColor = [SCTheme errorColor];
+    self.errorLabel.numberOfLines = 0;
+    self.errorLabel.hidden = YES;
+    [self.cardView addSubview:self.errorLabel];
+
+    // 2d. 品牌绿全圆角主提交按钮
+    self.submitButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.submitButton.backgroundColor = [SCTheme brandGreenColor];
+    [self.submitButton setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
+    self.submitButton.titleLabel.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightBold];
+    self.submitButton.layer.cornerRadius = 25.0;
+    [self.submitButton addTarget:self action:@selector(handleSubmitTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.cardView addSubview:self.submitButton];
+
+    // 2e. 「其他登录方式」分隔行
+    UIView *dividerRow = [self buildOtherLoginDivider];
+    [self.cardView addSubview:dividerRow];
+
+    // 2f. Facebook / Apple / Google 横排 3 个胶囊占位按钮
+    UIStackView *oauthStack = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self buildOAuthPillWithTitle:@"Facebook" iconName:@"f.circle.fill" iconColor:[SCTheme colorWithHex:0x1877F2 alpha:1.0]],
+        [self buildOAuthPillWithTitle:@"Apple" iconName:@"apple.logo" iconColor:[SCTheme textPrimaryColor]],
+        [self buildOAuthPillWithTitle:@"Google" iconName:@"g.circle.fill" iconColor:[SCTheme colorWithHex:0x4285F4 alpha:1.0]],
+    ]];
+    oauthStack.axis = UILayoutConstraintAxisHorizontal;
+    oauthStack.distribution = UIStackViewDistributionFillEqually;
+    oauthStack.spacing = 10.0;
+    [self.cardView addSubview:oauthStack];
+
+    // 2g. 游客登录入口（WCDB 固定 guest 账户，退出后保留数据）
+    UIButton *guestButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    guestButton.backgroundColor = [SCTheme cardColor];
+    guestButton.layer.cornerRadius = 22.0;
+    [guestButton setImage:[UIImage systemImageNamed:@"person.circle"] forState:UIControlStateNormal];
+    [guestButton setTitle:@"  游客登录" forState:UIControlStateNormal];
+    [guestButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
+    guestButton.tintColor = [SCTheme brandGreenColor];
+    guestButton.titleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+    [guestButton addTarget:self action:@selector(handleGuestLoginTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.cardView addSubview:guestButton];
+
+    UILabel *footerNote = [[UILabel alloc] init];
+    footerNote.text = @"Facebook / Apple / Google 登录暂为演示入口；游客账号仅保存在本机";
+    footerNote.font = [UIFont systemFontOfSize:11.0];
+    footerNote.textColor = [SCTheme textMutedColor];
+    footerNote.textAlignment = NSTextAlignmentCenter;
+    footerNote.numberOfLines = 0;
+    [self.cardView addSubview:footerNote];
+
+    // Masonry 布局
+    [self.scrollView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(self.view);
     }];
 
-    // 3. 分隔线「或」
-    UIView *dividerRow = [self buildDividerView];
-    [self.view addSubview:dividerRow];
-    [dividerRow mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(self.view.mas_safeAreaLayoutGuideLeft).offset(28.0);
-        make.right.equalTo(self.view.mas_safeAreaLayoutGuideRight).offset(-28.0);
-        make.bottom.equalTo(socialStack.mas_top).offset(-20.0);
-        make.height.mas_equalTo(20.0);
+    [contentView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(self.scrollView);
+        make.width.equalTo(self.scrollView);
     }];
 
-    // 4. 次按钮「免费注册」（描边胶囊）
-    UIButton *registerButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [registerButton setTitle:@"免费注册" forState:UIControlStateNormal];
-    [registerButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
-    registerButton.titleLabel.font = [SCTheme bodyBoldFont];
-    registerButton.backgroundColor = [UIColor clearColor];
-    registerButton.layer.cornerRadius = 25.0;
-    registerButton.layer.borderWidth = 1.0;
-    registerButton.layer.borderColor = [SCTheme textMutedColor].CGColor;
-    [registerButton addTarget:self action:@selector(handleRegisterTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:registerButton];
+    [logoView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(contentView.mas_safeAreaLayoutGuideTop).offset(28.0);
+        make.centerX.equalTo(contentView);
+        make.size.mas_equalTo(CGSizeMake(68.0, 68.0));
+    }];
 
-    [registerButton mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(self.view.mas_safeAreaLayoutGuideLeft).offset(24.0);
-        make.right.equalTo(self.view.mas_safeAreaLayoutGuideRight).offset(-24.0);
-        make.bottom.equalTo(dividerRow.mas_top).offset(-20.0);
+    [appTitleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(logoView.mas_bottom).offset(12.0);
+        make.centerX.equalTo(contentView);
+    }];
+
+    [subtitleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(appTitleLabel.mas_bottom).offset(6.0);
+        make.centerX.equalTo(contentView);
+    }];
+
+    [self.cardView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(subtitleLabel.mas_bottom).offset(24.0);
+        make.left.equalTo(contentView).offset(18.0);
+        make.right.equalTo(contentView).offset(-18.0);
+        make.bottom.equalTo(contentView).offset(-32.0);
+    }];
+
+    [tabHeader mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.cardView).offset(14.0);
+        make.left.right.equalTo(self.cardView);
+        make.height.mas_equalTo(42.0);
+    }];
+
+    [self.loginTabButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.top.bottom.equalTo(tabHeader);
+        make.width.equalTo(tabHeader).multipliedBy(0.5);
+    }];
+
+    [self.registerTabButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.right.top.bottom.equalTo(tabHeader);
+        make.width.equalTo(tabHeader).multipliedBy(0.5);
+    }];
+
+    [self.tabIndicatorView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.bottom.equalTo(tabHeader);
+        make.width.mas_equalTo(28.0);
+        make.height.mas_equalTo(3.0);
+        self.indicatorLoginConstraint = make.centerX.equalTo(self.loginTabButton);
+    }];
+    [self.tabIndicatorView mas_makeConstraints:^(MASConstraintMaker *make) {
+        self.indicatorRegisterConstraint = make.centerX.equalTo(self.registerTabButton);
+    }];
+    [self.indicatorRegisterConstraint uninstall];
+
+    [self.fieldsStackView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(tabHeader.mas_bottom).offset(18.0);
+        make.left.equalTo(self.cardView).offset(18.0);
+        make.right.equalTo(self.cardView).offset(-18.0);
+    }];
+
+    [self.errorLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.fieldsStackView.mas_bottom).offset(8.0);
+        make.left.right.equalTo(self.fieldsStackView);
+    }];
+
+    [self.submitButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.errorLabel.mas_bottom).offset(14.0);
+        make.left.right.equalTo(self.fieldsStackView);
         make.height.mas_equalTo(50.0);
     }];
 
-    // 5. 主按钮「登录」（Spotify 品牌绿胶囊）
-    UIButton *loginButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [loginButton setTitle:@"登录" forState:UIControlStateNormal];
-    [loginButton setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
-    loginButton.titleLabel.font = [SCTheme bodyBoldFont];
-    loginButton.backgroundColor = [SCTheme brandGreenColor];
-    loginButton.layer.cornerRadius = 25.0;
-    [loginButton addTarget:self action:@selector(handleLoginTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:loginButton];
-
-    [loginButton mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.right.height.equalTo(registerButton);
-        make.bottom.equalTo(registerButton.mas_top).offset(-12.0);
+    [dividerRow mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.submitButton.mas_bottom).offset(20.0);
+        make.left.right.equalTo(self.fieldsStackView);
+        make.height.mas_equalTo(20.0);
     }];
 
-    // 6. 大标语（叠加在暗紫渐变下沿，对应图 2 左对齐醒目白字）
-    UILabel *headlineLabel = [[UILabel alloc] init];
-    headlineLabel.text = @"海量曲库，\n畅听无界。";
-    headlineLabel.textColor = [SCTheme textPrimaryColor];
-    headlineLabel.font = [SCTheme heroTitleFont];
-    headlineLabel.numberOfLines = 2;
-    [self.view addSubview:headlineLabel];
+    [oauthStack mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(dividerRow.mas_bottom).offset(14.0);
+        make.left.right.equalTo(self.fieldsStackView);
+        make.height.mas_equalTo(42.0);
+    }];
 
-    [headlineLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.right.equalTo(loginButton);
-        make.bottom.equalTo(loginButton.mas_top).offset(-28.0);
+    [guestButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(oauthStack.mas_bottom).offset(14.0);
+        make.left.right.equalTo(self.fieldsStackView);
+        make.height.mas_equalTo(44.0);
+    }];
+
+    [footerNote mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(guestButton.mas_bottom).offset(14.0);
+        make.left.right.equalTo(self.fieldsStackView);
+        make.bottom.equalTo(self.cardView).offset(-18.0);
     }];
 }
 
-- (UIView *)buildDividerView {
-    UIView *container = [[UIView alloc] init];
+- (UITextField *)buildFieldWithIcon:(NSString *)iconName
+                        placeholder:(NSString *)placeholder
+                             secure:(BOOL)secure
+                       keyboardType:(UIKeyboardType)keyboardType
+                      returnKeyType:(UIReturnKeyType)returnKeyType {
+    UITextField *field = [[UITextField alloc] init];
+    field.backgroundColor = [SCTheme cardColor];
+    field.textColor = [SCTheme textPrimaryColor];
+    field.tintColor = [SCTheme brandGreenColor];
+    field.font = [UIFont systemFontOfSize:14.5];
+    field.layer.cornerRadius = 10.0;
+    field.layer.borderWidth = 0.8;
+    field.layer.borderColor = [SCTheme separatorColor].CGColor;
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.secureTextEntry = secure;
+    field.keyboardType = keyboardType;
+    field.returnKeyType = returnKeyType;
+    field.delegate = self;
+    field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:placeholder
+                                                                  attributes:@{
+        NSForegroundColorAttributeName: [SCTheme textSecondaryColor]
+    }];
 
-    UILabel *orLabel = [[UILabel alloc] init];
-    orLabel.text = @"或";
-    orLabel.textColor = [SCTheme textMutedColor];
-    orLabel.font = [SCTheme subheadlineFont];
-    [container addSubview:orLabel];
+    UIView *leftWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 40.0, 48.0)];
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:iconName]];
+    iconView.tintColor = [SCTheme textSecondaryColor];
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.frame = CGRectMake(12.0, 15.0, 18.0, 18.0);
+    [leftWrap addSubview:iconView];
+    field.leftView = leftWrap;
+    field.leftViewMode = UITextFieldViewModeAlways;
 
+    [field mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.height.mas_equalTo(48.0);
+    }];
+    return field;
+}
+
+- (UIView *)buildOtherLoginDivider {
+    UIView *row = [[UIView alloc] init];
     UIView *leftLine = [[UIView alloc] init];
     leftLine.backgroundColor = [SCTheme separatorColor];
-    [container addSubview:leftLine];
-
     UIView *rightLine = [[UIView alloc] init];
     rightLine.backgroundColor = [SCTheme separatorColor];
-    [container addSubview:rightLine];
 
-    [orLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.center.equalTo(container);
+    UILabel *text = [[UILabel alloc] init];
+    text.text = @"其他登录方式";
+    text.font = [UIFont systemFontOfSize:12.0];
+    text.textColor = [SCTheme textSecondaryColor];
+
+    [row addSubview:leftLine];
+    [row addSubview:text];
+    [row addSubview:rightLine];
+
+    [text mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.center.equalTo(row);
     }];
     [leftLine mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.centerY.equalTo(container);
-        make.right.equalTo(orLabel.mas_left).offset(-12.0);
+        make.left.equalTo(row);
+        make.right.equalTo(text.mas_left).offset(-10.0);
+        make.centerY.equalTo(row);
         make.height.mas_equalTo(0.5);
     }];
     [rightLine mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.right.centerY.equalTo(container);
-        make.left.equalTo(orLabel.mas_right).offset(12.0);
+        make.right.equalTo(row);
+        make.left.equalTo(text.mas_right).offset(10.0);
+        make.centerY.equalTo(row);
         make.height.mas_equalTo(0.5);
     }];
-
-    return container;
+    return row;
 }
 
-- (UIButton *)buildSocialButtonWithTag:(NSInteger)tag {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.tag = tag;
-    button.layer.cornerRadius = 24.0;
-    button.clipsToBounds = YES;
-    [button addTarget:self action:@selector(handleSocialTapped:) forControlEvents:UIControlEventTouchUpInside];
+- (UIButton *)buildOAuthPillWithTitle:(NSString *)title iconName:(NSString *)iconName iconColor:(UIColor *)iconColor {
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    btn.backgroundColor = [SCTheme cardColor];
+    btn.layer.cornerRadius = 21.0;
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightMedium];
+    [btn setImage:[UIImage systemImageNamed:iconName withConfiguration:cfg] forState:UIControlStateNormal];
+    [btn setTitle:[NSString stringWithFormat:@" %@", title] forState:UIControlStateNormal];
+    [btn setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
+    btn.tintColor = iconColor;
+    btn.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    btn.titleLabel.adjustsFontSizeToFitWidth = YES;
+    btn.titleLabel.minimumScaleFactor = 0.85;
+    btn.accessibilityLabel = title;
+    [btn addTarget:self action:@selector(handleOAuthPlaceholderTapped:) forControlEvents:UIControlEventTouchUpInside];
+    return btn;
+}
 
-    if (tag == 101) {
-        // Google 圆形按钮
-        button.backgroundColor = [SCTheme textPrimaryColor];
-        [button setTitle:@"G" forState:UIControlStateNormal];
-        [button setTitleColor:[SCTheme colorWithHex:0xEA4335 alpha:1.0] forState:UIControlStateNormal];
-        button.titleLabel.font = [UIFont systemFontOfSize:22.0 weight:UIFontWeightHeavy];
-    } else if (tag == 102) {
-        // Apple 圆形按钮（使用系统 SF Symbol apple.logo）
-        button.backgroundColor = [SCTheme textPrimaryColor];
-        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightMedium];
-        [button setImage:[UIImage systemImageNamed:@"apple.logo" withConfiguration:config] forState:UIControlStateNormal];
-        button.tintColor = [SCTheme pureBlackColor];
+#pragma mark - 单页切换「登录 / 注册」模式
+
+- (void)switchToLoginMode {
+    if (!self.isRegisterMode) return;
+    self.isRegisterMode = NO;
+    [self updateModeUIAnimated:YES];
+}
+
+- (void)switchToRegisterMode {
+    if (self.isRegisterMode) return;
+    self.isRegisterMode = YES;
+    [self updateModeUIAnimated:YES];
+}
+
+- (void)updateModeUIAnimated:(BOOL)animated {
+    self.errorLabel.hidden = YES;
+    self.passwordField.returnKeyType = self.isRegisterMode ? UIReturnKeyNext : UIReturnKeyDone;
+    [self.submitButton setTitle:(self.isRegisterMode ? @"注册并登录" : @"登录") forState:UIControlStateNormal];
+
+    [self.loginTabButton setTitleColor:(self.isRegisterMode ? [SCTheme textSecondaryColor] : [SCTheme textPrimaryColor])
+                              forState:UIControlStateNormal];
+    [self.registerTabButton setTitleColor:(self.isRegisterMode ? [SCTheme textPrimaryColor] : [SCTheme textSecondaryColor])
+                                 forState:UIControlStateNormal];
+
+    void (^changes)(void) = ^{
+        self.confirmPasswordField.hidden = !self.isRegisterMode;
+        self.emailField.hidden = !self.isRegisterMode;
+
+        if (self.isRegisterMode) {
+            [self.indicatorLoginConstraint uninstall];
+            [self.indicatorRegisterConstraint install];
+        } else {
+            [self.indicatorRegisterConstraint uninstall];
+            [self.indicatorLoginConstraint install];
+        }
+        [self.view layoutIfNeeded];
+    };
+
+    if (animated) {
+        [UIView animateWithDuration:0.25
+                              delay:0
+             usingSpringWithDamping:0.9
+              initialSpringVelocity:0.5
+                            options:UIViewAnimationOptionCurveEaseInOut
+                         animations:changes
+                         completion:nil];
     } else {
-        // Facebook 圆形按钮
-        button.backgroundColor = [SCTheme colorWithHex:0x1877F2 alpha:1.0];
-        [button setTitle:@"f" forState:UIControlStateNormal];
-        [button setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
-        button.titleLabel.font = [UIFont systemFontOfSize:24.0 weight:UIFontWeightHeavy];
-    }
-
-    [button mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.size.mas_equalTo(CGSizeMake(48.0, 48.0));
-    }];
-    return button;
-}
-
-#pragma mark - Actions
-
-- (void)handleLoginTapped {
-    if (self.onEmailLoginTap) {
-        self.onEmailLoginTap();
+        changes();
     }
 }
 
-- (void)handleRegisterTapped {
-    if (self.onRegisterTap) {
-        self.onRegisterTap();
+#pragma mark - 表单提交与 WCDB 账号校验
+
+- (void)handleSubmitTapped {
+    [self dismissKeyboard];
+
+    NSString *username = [self.usernameField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    NSString *password = self.passwordField.text ?: @"";
+
+    self.submitButton.enabled = NO;
+    __weak typeof(self) weakSelf = self;
+
+    if (self.isRegisterMode) {
+        NSString *confirm = self.confirmPasswordField.text ?: @"";
+        if (![password isEqualToString:confirm]) {
+            self.submitButton.enabled = YES;
+            [self showError:@"两次输入的密码不一致"];
+            return;
+        }
+        NSString *email = self.emailField.text ?: @"";
+        [[SCUserManager sharedManager] registerWithUsername:username
+                                                   password:password
+                                                      email:email
+                                                 completion:^(SCUserModel * _Nullable user, NSString * _Nullable errorMessage) {
+            weakSelf.submitButton.enabled = YES;
+            if (errorMessage || !user) {
+                [weakSelf showError:errorMessage ?: @"注册失败"];
+                return;
+            }
+            weakSelf.errorLabel.hidden = YES;
+            if (weakSelf.onAuthSuccess) {
+                weakSelf.onAuthSuccess(user, YES);
+            }
+        }];
+    } else {
+        [[SCUserManager sharedManager] loginWithUsername:username
+                                                password:password
+                                              completion:^(SCUserModel * _Nullable user, NSString * _Nullable errorMessage) {
+            weakSelf.submitButton.enabled = YES;
+            if (errorMessage || !user) {
+                [weakSelf showError:errorMessage ?: @"登录失败"];
+                return;
+            }
+            weakSelf.errorLabel.hidden = YES;
+            if (weakSelf.onAuthSuccess) {
+                weakSelf.onAuthSuccess(user, NO);
+            }
+        }];
     }
 }
 
-- (void)handleGuestTapped {
+- (void)handleGuestLoginTapped {
+    [self dismissKeyboard];
     if (self.onGuestContinueTap) {
         self.onGuestContinueTap();
     }
 }
 
-- (void)handleSocialTapped:(UIButton *)sender {
-    NSString *provider = @"第三方";
-    if (sender.tag == 101) {
-        provider = @"Google";
-    } else if (sender.tag == 102) {
-        provider = @"Apple";
-    } else if (sender.tag == 103) {
-        provider = @"Facebook";
+- (void)handleOAuthPlaceholderTapped:(UIButton *)sender {
+    NSString *provider = sender.accessibilityLabel ?: @"第三方";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ 登录", provider]
+                                                                   message:@"当前本地学习项目未接入真实第三方 OAuth 授权，请使用上方用户名密码登录/注册，或点击「游客登录」。"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)handleTogglePasswordVisibility {
+    BOOL wasFirstResponder = self.passwordField.isFirstResponder;
+    self.passwordField.secureTextEntry = !self.passwordField.secureTextEntry;
+    NSString *icon = self.passwordField.secureTextEntry ? @"eye.slash" : @"eye";
+    [self.togglePasswordButton setImage:[UIImage systemImageNamed:icon] forState:UIControlStateNormal];
+    if (wasFirstResponder) {
+        NSString *currentText = self.passwordField.text;
+        self.passwordField.text = @"";
+        self.passwordField.text = currentText;
     }
-    [SCToast showMessage:[NSString stringWithFormat:@"%@ 登录暂未支持，请使用邮箱或游客模式", provider]];
+}
+
+- (void)showError:(NSString *)message {
+    self.errorLabel.text = message;
+    self.errorLabel.hidden = NO;
+}
+
+- (void)dismissKeyboard {
+    [self.view endEditing:YES];
+}
+
+#pragma mark - UITextFieldDelegate
+
+- (void)textFieldDidBeginEditing:(UITextField *)textField {
+    textField.layer.borderColor = [SCTheme textSecondaryColor].CGColor;
+    self.errorLabel.hidden = YES;
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)textField {
+    textField.layer.borderColor = [SCTheme separatorColor].CGColor;
+}
+
+- (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
+    if (textField == self.usernameField && string.length > 0) {
+        NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"];
+        if ([string rangeOfCharacterFromSet:[allowed invertedSet]].location != NSNotFound) {
+            [self showError:@"用户名只能输入英文字母、数字或下划线"];
+            return NO;
+        }
+    }
+    self.errorLabel.hidden = YES;
+    return YES;
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    if (textField == self.usernameField) {
+        [self.passwordField becomeFirstResponder];
+    } else if (textField == self.passwordField) {
+        if (self.isRegisterMode) {
+            [self.confirmPasswordField becomeFirstResponder];
+        } else {
+            [self handleSubmitTapped];
+        }
+    } else if (textField == self.confirmPasswordField) {
+        [self.emailField becomeFirstResponder];
+    } else if (textField == self.emailField) {
+        [self handleSubmitTapped];
+    }
+    return YES;
 }
 
 @end

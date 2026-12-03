@@ -2,6 +2,12 @@
 //  SCSideDrawerViewController.m
 //  SpotifyClone
 //
+//  严格对照用户实机截图（侧边抽屉视图）还原：
+//  - 顶部融合卡片（头像+用户名+查看个人资料 / 分割线 / + 添加帐号）
+//  - 收听统计信息（附蓝色「全新」标签）、最近播放、你的更新、设置和隐私、下载内容
+//  - 圆形「活动（开启）」与「邀请好友」快捷圆标
+//  - 底部「消息 >」引导文案与「新消息」入口
+//
 
 #import "SCSideDrawerViewController.h"
 #import "../../Utils/SCTheme.h"
@@ -12,6 +18,7 @@
 @interface SCSideDrawerViewController ()
 
 @property (nonatomic, strong) UILabel *avatarLabel;
+@property (nonatomic, strong) UILabel *activityAvatarLabel;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *roleLabel;
 
@@ -32,23 +39,39 @@
 }
 
 - (void)setupContent {
-    // 顶部用户信息圆角卡片（点击查看个人资料）
-    UIControl *userCard = [[UIControl alloc] init];
-    userCard.backgroundColor = [SCTheme cardColor];
-    userCard.layer.cornerRadius = SCCornerRadiusLarge;
-    [userCard addTarget:self action:@selector(handleProfileTap) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:userCard];
-
-    [userCard mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(12.0);
-        make.left.equalTo(self.view).offset(16.0);
-        make.right.equalTo(self.view).offset(-16.0);
-        make.height.mas_equalTo(82.0);
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.showsVerticalScrollIndicator = NO;
+    [self.view addSubview:scroll];
+    [scroll mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(self.view);
     }];
 
+    UIView *content = [[UIView alloc] init];
+    [scroll addSubview:content];
+    [content mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(scroll);
+        make.width.equalTo(scroll);
+    }];
+
+    // 1. 顶部组合账号卡片（查看个人资料 + 添加帐号）
+    UIView *accountCard = [[UIView alloc] init];
+    accountCard.backgroundColor = [SCTheme cardColor];
+    accountCard.layer.cornerRadius = SCCornerRadiusLarge;
+    accountCard.clipsToBounds = YES;
+    [content addSubview:accountCard];
+
+    [accountCard mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(content.mas_safeAreaLayoutGuideTop).offset(10.0);
+        make.left.equalTo(content).offset(14.0);
+        make.right.equalTo(content).offset(-14.0);
+    }];
+
+    UIControl *profileRow = [[UIControl alloc] init];
+    [profileRow addTarget:self action:@selector(handleProfileTap) forControlEvents:UIControlEventTouchUpInside];
+    [accountCard addSubview:profileRow];
+
     _avatarLabel = [[UILabel alloc] init];
-    _avatarLabel.backgroundColor = [SCTheme colorWithHex:0x509BF5 alpha:1.0];
-    _avatarLabel.textColor = [SCTheme pureBlackColor];
+    _avatarLabel.textColor = [SCTheme textPrimaryColor];
     _avatarLabel.font = [UIFont systemFontOfSize:22.0 weight:UIFontWeightBold];
     _avatarLabel.textAlignment = NSTextAlignmentCenter;
     _avatarLabel.layer.cornerRadius = 24.0;
@@ -62,60 +85,256 @@
     _roleLabel.font = [SCTheme subheadlineFont];
     _roleLabel.textColor = [SCTheme textSecondaryColor];
 
-    [userCard addSubview:_avatarLabel];
-    [userCard addSubview:_nameLabel];
-    [userCard addSubview:_roleLabel];
+    [profileRow addSubview:_avatarLabel];
+    [profileRow addSubview:_nameLabel];
+    [profileRow addSubview:_roleLabel];
 
+    UIView *cardDivider = [[UIView alloc] init];
+    cardDivider.backgroundColor = [SCTheme colorWithHex:0x383838 alpha:1.0];
+    [accountCard addSubview:cardDivider];
+
+    UIControl *addAccountRow = [[UIControl alloc] init];
+    [addAccountRow addTarget:self action:@selector(handleLogoutTap) forControlEvents:UIControlEventTouchUpInside];
+    [accountCard addSubview:addAccountRow];
+
+    UIView *plusCircle = [[UIView alloc] init];
+    plusCircle.backgroundColor = [SCTheme colorWithHex:0x3A3A3A alpha:1.0];
+    plusCircle.layer.cornerRadius = 15.0;
+    plusCircle.userInteractionEnabled = NO;
+    UIImageView *plusIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]];
+    plusIcon.tintColor = [SCTheme textSecondaryColor];
+    [plusCircle addSubview:plusIcon];
+
+    UILabel *addAccLabel = [[UILabel alloc] init];
+    addAccLabel.text = @"添加帐号 / 切换登录";
+    addAccLabel.font = [SCTheme bodyBoldFont];
+    addAccLabel.textColor = [SCTheme textPrimaryColor];
+
+    [addAccountRow addSubview:plusCircle];
+    [addAccountRow addSubview:addAccLabel];
+
+    [profileRow mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.right.equalTo(accountCard);
+        make.height.mas_equalTo(78.0);
+    }];
     [_avatarLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(userCard).offset(14.0);
-        make.centerY.equalTo(userCard);
+        make.left.equalTo(profileRow).offset(14.0);
+        make.centerY.equalTo(profileRow);
         make.size.mas_equalTo(CGSizeMake(48.0, 48.0));
     }];
     [_nameLabel mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.equalTo(_avatarLabel.mas_right).offset(12.0);
-        make.right.equalTo(userCard).offset(-12.0);
-        make.bottom.equalTo(userCard.mas_centerY).offset(-1.0);
+        make.right.equalTo(profileRow).offset(-12.0);
+        make.bottom.equalTo(profileRow.mas_centerY).offset(-1.0);
     }];
     [_roleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.right.equalTo(_nameLabel);
-        make.top.equalTo(userCard.mas_centerY).offset(3.0);
+        make.top.equalTo(profileRow.mas_centerY).offset(3.0);
+    }];
+    [cardDivider mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(profileRow.mas_bottom);
+        make.left.right.equalTo(accountCard);
+        make.height.mas_equalTo(0.5);
+    }];
+    [addAccountRow mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(cardDivider.mas_bottom);
+        make.left.right.bottom.equalTo(accountCard);
+        make.height.mas_equalTo(52.0);
+    }];
+    [plusCircle mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(addAccountRow).offset(16.0);
+        make.centerY.equalTo(addAccountRow);
+        make.size.mas_equalTo(CGSizeMake(30.0, 30.0));
+    }];
+    [plusIcon mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.center.equalTo(plusCircle);
+        make.size.mas_equalTo(CGSizeMake(14.0, 14.0));
+    }];
+    [addAccLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(plusCircle.mas_right).offset(12.0);
+        make.centerY.equalTo(addAccountRow);
     }];
 
-    // 菜单项列表（对齐实机截图）
+    // 2. 主菜单列表（对齐实机截图顺序与蓝色「全新」标识）
     UIStackView *menuStack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self buildRowWithIcon:@"clock.arrow.circlepath" title:@"最近播放" tag:1],
-        [self buildRowWithIcon:@"arrow.down.circle" title:@"下载内容" tag:2],
-        [self buildRowWithIcon:@"chart.line.uptrend.xyaxis" title:@"收听统计信息" tag:99],
-        [self buildRowWithIcon:@"gearshape" title:@"设置和隐私" tag:3]
+        [self buildRowWithIcon:@"chart.line.uptrend.xyaxis" title:@"收听统计信息" badge:@"全新" tag:91],
+        [self buildRowWithIcon:@"clock.arrow.circlepath" title:@"最近播放" badge:nil tag:1],
+        [self buildRowWithIcon:@"megaphone" title:@"你的更新" badge:nil tag:92],
+        [self buildRowWithIcon:@"arrow.down.circle" title:@"下载内容" badge:nil tag:2],
+        [self buildRowWithIcon:@"gearshape" title:@"设置和隐私" badge:nil tag:3]
     ]];
     menuStack.axis = UILayoutConstraintAxisVertical;
-    menuStack.spacing = 4.0;
-    [self.view addSubview:menuStack];
+    menuStack.spacing = 2.0;
+    [content addSubview:menuStack];
 
     [menuStack mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(userCard.mas_bottom).offset(20.0);
-        make.left.right.equalTo(self.view);
+        make.top.equalTo(accountCard.mas_bottom).offset(14.0);
+        make.left.right.equalTo(content);
     }];
 
-    // 底部退出登录按钮
-    UIButton *logoutBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [logoutBtn setTitle:@"退出登录" forState:UIControlStateNormal];
-    [logoutBtn setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
-    logoutBtn.titleLabel.font = [SCTheme bodyBoldFont];
-    logoutBtn.backgroundColor = [SCTheme cardColor];
-    logoutBtn.layer.cornerRadius = 22.0;
-    [logoutBtn addTarget:self action:@selector(handleLogoutTap) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:logoutBtn];
+    // 3. 圆形「活动（开启）」与「邀请好友」区域
+    UIView *socialCirclesRow = [[UIView alloc] init];
+    [content addSubview:socialCirclesRow];
+    [socialCirclesRow mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(menuStack.mas_bottom).offset(20.0);
+        make.left.equalTo(content).offset(20.0);
+        make.right.equalTo(content).offset(-20.0);
+        make.height.mas_equalTo(106.0);
+    }];
 
-    [logoutBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(self.view).offset(20.0);
-        make.right.equalTo(self.view).offset(-20.0);
-        make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideBottom).offset(-24.0);
-        make.height.mas_equalTo(44.0);
+    UIView *activityRing = [[UIView alloc] init];
+    activityRing.layer.cornerRadius = 31.0;
+    activityRing.layer.borderWidth = 2.0;
+    activityRing.layer.borderColor = [SCTheme textSecondaryColor].CGColor;
+
+    _activityAvatarLabel = [[UILabel alloc] init];
+    _activityAvatarLabel.backgroundColor = [SCTheme colorWithHex:0x6E4A36 alpha:1.0];
+    _activityAvatarLabel.textColor = [SCTheme textPrimaryColor];
+    _activityAvatarLabel.font = [UIFont systemFontOfSize:22.0 weight:UIFontWeightBold];
+    _activityAvatarLabel.textAlignment = NSTextAlignmentCenter;
+    _activityAvatarLabel.layer.cornerRadius = 26.0;
+    _activityAvatarLabel.clipsToBounds = YES;
+    [activityRing addSubview:_activityAvatarLabel];
+    [_activityAvatarLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.center.equalTo(activityRing);
+        make.size.mas_equalTo(CGSizeMake(52.0, 52.0));
+    }];
+
+    UILabel *actTitle = [[UILabel alloc] init];
+    actTitle.text = @"活动";
+    actTitle.font = [SCTheme subheadlineBoldFont];
+    actTitle.textColor = [SCTheme textPrimaryColor];
+    actTitle.textAlignment = NSTextAlignmentCenter;
+
+    UILabel *actSub = [[UILabel alloc] init];
+    actSub.text = @"开启";
+    actSub.font = [SCTheme captionFont];
+    actSub.textColor = [SCTheme textSecondaryColor];
+    actSub.textAlignment = NSTextAlignmentCenter;
+
+    UIControl *inviteBtn = [[UIControl alloc] init];
+    inviteBtn.backgroundColor = [SCTheme cardColor];
+    inviteBtn.layer.cornerRadius = 28.0;
+    [inviteBtn addTarget:self action:@selector(handleUnsupportedFeature) forControlEvents:UIControlEventTouchUpInside];
+    UIImageView *invPlus = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]];
+    invPlus.tintColor = [SCTheme textPrimaryColor];
+    [inviteBtn addSubview:invPlus];
+    [invPlus mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.center.equalTo(inviteBtn);
+        make.size.mas_equalTo(CGSizeMake(22.0, 22.0));
+    }];
+
+    UILabel *invTitle = [[UILabel alloc] init];
+    invTitle.text = @"邀请好友";
+    invTitle.font = [SCTheme subheadlineBoldFont];
+    invTitle.textColor = [SCTheme textPrimaryColor];
+    invTitle.textAlignment = NSTextAlignmentCenter;
+
+    [socialCirclesRow addSubview:activityRing];
+    [socialCirclesRow addSubview:actTitle];
+    [socialCirclesRow addSubview:actSub];
+    [socialCirclesRow addSubview:inviteBtn];
+    [socialCirclesRow addSubview:invTitle];
+
+    [activityRing mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.top.equalTo(socialCirclesRow);
+        make.size.mas_equalTo(CGSizeMake(62.0, 62.0));
+    }];
+    [actTitle mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(activityRing.mas_bottom).offset(6.0);
+        make.centerX.equalTo(activityRing);
+    }];
+    [actSub mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(actTitle.mas_bottom).offset(2.0);
+        make.centerX.equalTo(activityRing);
+    }];
+    [inviteBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(activityRing.mas_right).offset(28.0);
+        make.centerY.equalTo(activityRing);
+        make.size.mas_equalTo(CGSizeMake(56.0, 56.0));
+    }];
+    [invTitle mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(actTitle);
+        make.centerX.equalTo(inviteBtn);
+    }];
+
+    // 4. 底部「消息 >」区域（1:1 对齐截图）
+    UILabel *msgHeader = [[UILabel alloc] init];
+    msgHeader.text = @"消息  >";
+    msgHeader.font = [SCTheme sectionTitleFont];
+    msgHeader.textColor = [SCTheme textPrimaryColor];
+
+    UIButton *composeTopBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [composeTopBtn setImage:[UIImage systemImageNamed:@"square.and.pencil"] forState:UIControlStateNormal];
+    composeTopBtn.tintColor = [SCTheme textPrimaryColor];
+    [composeTopBtn addTarget:self action:@selector(handleUnsupportedFeature) forControlEvents:UIControlEventTouchUpInside];
+
+    UILabel *msgDesc = [[UILabel alloc] init];
+    msgDesc.text = @"直接在 Spotify 上与好友分享你的心头好。";
+    msgDesc.font = [SCTheme subheadlineFont];
+    msgDesc.textColor = [SCTheme textSecondaryColor];
+    msgDesc.numberOfLines = 2;
+
+    UIControl *newMsgRow = [[UIControl alloc] init];
+    [newMsgRow addTarget:self action:@selector(handleUnsupportedFeature) forControlEvents:UIControlEventTouchUpInside];
+
+    UIView *msgCircle = [[UIView alloc] init];
+    msgCircle.backgroundColor = [SCTheme cardColor];
+    msgCircle.layer.cornerRadius = 24.0;
+    msgCircle.userInteractionEnabled = NO;
+    UIImageView *msgEditIv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"square.and.pencil"]];
+    msgEditIv.tintColor = [SCTheme textSecondaryColor];
+    [msgCircle addSubview:msgEditIv];
+    [msgEditIv mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.center.equalTo(msgCircle);
+        make.size.mas_equalTo(CGSizeMake(20.0, 20.0));
+    }];
+
+    UILabel *newMsgLabel = [[UILabel alloc] init];
+    newMsgLabel.text = @"新消息";
+    newMsgLabel.font = [SCTheme bodyBoldFont];
+    newMsgLabel.textColor = [SCTheme textPrimaryColor];
+
+    [newMsgRow addSubview:msgCircle];
+    [newMsgRow addSubview:newMsgLabel];
+
+    [content addSubview:msgHeader];
+    [content addSubview:composeTopBtn];
+    [content addSubview:msgDesc];
+    [content addSubview:newMsgRow];
+
+    [msgHeader mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(socialCirclesRow.mas_bottom).offset(20.0);
+        make.left.equalTo(content).offset(20.0);
+    }];
+    [composeTopBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.centerY.equalTo(msgHeader);
+        make.right.equalTo(content).offset(-20.0);
+        make.size.mas_equalTo(CGSizeMake(32.0, 32.0));
+    }];
+    [msgDesc mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(msgHeader.mas_bottom).offset(12.0);
+        make.left.equalTo(content).offset(20.0);
+        make.right.equalTo(content).offset(-20.0);
+    }];
+    [newMsgRow mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(msgDesc.mas_bottom).offset(16.0);
+        make.left.equalTo(content).offset(20.0);
+        make.right.equalTo(content).offset(-20.0);
+        make.height.mas_equalTo(52.0);
+        make.bottom.equalTo(content).offset(-32.0);
+    }];
+    [msgCircle mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.centerY.equalTo(newMsgRow);
+        make.size.mas_equalTo(CGSizeMake(48.0, 48.0));
+    }];
+    [newMsgLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(msgCircle.mas_right).offset(14.0);
+        make.centerY.equalTo(newMsgRow);
     }];
 }
 
-- (UIView *)buildRowWithIcon:(NSString *)iconName title:(NSString *)title tag:(NSInteger)tag {
+- (UIView *)buildRowWithIcon:(NSString *)iconName title:(NSString *)title badge:(nullable NSString *)badge tag:(NSInteger)tag {
     UIControl *row = [[UIControl alloc] init];
     row.tag = tag;
     [row addTarget:self action:@selector(handleRowTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -134,25 +353,48 @@
     [row addSubview:label];
 
     [row mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.height.mas_equalTo(54.0);
+        make.height.mas_equalTo(badge.length > 0 ? 58.0 : 52.0);
     }];
     [iv mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(row).offset(22.0);
+        make.left.equalTo(row).offset(20.0);
         make.centerY.equalTo(row);
         make.size.mas_equalTo(CGSizeMake(24.0, 24.0));
     }];
-    [label mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(iv.mas_right).offset(16.0);
-        make.right.equalTo(row).offset(-16.0);
-        make.centerY.equalTo(row);
-    }];
+
+    if (badge.length > 0) {
+        UILabel *badgeLabel = [[UILabel alloc] init];
+        badgeLabel.text = badge;
+        badgeLabel.font = [SCTheme captionFont];
+        badgeLabel.textColor = [SCTheme colorWithHex:0x4EA1FF alpha:1.0];
+        [row addSubview:badgeLabel];
+
+        [label mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(iv.mas_right).offset(16.0);
+            make.right.equalTo(row).offset(-16.0);
+            make.bottom.equalTo(row.mas_centerY).offset(-1.0);
+        }];
+        [badgeLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(label);
+            make.top.equalTo(row.mas_centerY).offset(2.0);
+        }];
+    } else {
+        [label mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(iv.mas_right).offset(16.0);
+            make.right.equalTo(row).offset(-16.0);
+            make.centerY.equalTo(row);
+        }];
+    }
     return row;
 }
 
 - (void)refreshUserInfo {
     SCUserModel *user = [SCUserManager sharedManager].currentUser;
-    self.avatarLabel.text = user ? [user avatarInitial] : @"G";
-    self.avatarLabel.backgroundColor = user.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+    NSString *initial = user ? [user avatarInitial] : @"G";
+    self.avatarLabel.text = initial;
+    self.activityAvatarLabel.text = initial;
+    UIColor *avatarColor = user.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+    self.avatarLabel.backgroundColor = avatarColor;
+    self.activityAvatarLabel.backgroundColor = [avatarColor colorWithAlphaComponent:0.55];
     self.nameLabel.text = user.nickname.length > 0 ? user.nickname : @"游客 (Guest)";
     self.roleLabel.text = user.isGuest ? @"游客身份 · 查看个人资料" : @"查看个人资料";
 }
@@ -170,13 +412,19 @@
         self.onMenuAction(SCDrawerMenuActionDownloads);
     } else if (sender.tag == 3 && self.onMenuAction) {
         self.onMenuAction(SCDrawerMenuActionSettings);
-    } else {
-        [SCToast showMessage:@"收听统计暂未支持"];
+    } else if (sender.tag == 91) {
+        [SCToast showMessage:@"收听统计信息暂未支持"];
+    } else if (sender.tag == 92) {
+        [SCToast showMessage:@"你的更新动态暂未支持"];
     }
 }
 
 - (void)handleLogoutTap {
     if (self.onMenuAction) self.onMenuAction(SCDrawerMenuActionLogout);
+}
+
+- (void)handleUnsupportedFeature {
+    [SCToast showMessage:@"好友社交与私信功能暂未支持"];
 }
 
 @end

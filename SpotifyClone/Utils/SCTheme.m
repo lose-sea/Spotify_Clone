@@ -25,6 +25,30 @@ const CGFloat SCChipHeight          = 32.0;
     return [UIColor colorWithRed:red green:green blue:blue alpha:alpha];
 }
 
++ (UIColor *)dominantDarkTintFromImage:(nullable UIImage *)image fallback:(UIColor *)fallback {
+    if (!image || !image.CGImage) {
+        return fallback;
+    }
+    uint8_t rgba[4] = {0, 0, 0, 0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(rgba, 1, 1, 8, 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return fallback;
+
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), image.CGImage);
+    CGContextRelease(ctx);
+
+    UIColor *raw = [UIColor colorWithRed:rgba[0] / 255.0 green:rgba[1] / 255.0 blue:rgba[2] / 255.0 alpha:1.0];
+    CGFloat h = 0, s = 0, b = 0, a = 0;
+    if ([raw getHue:&h saturation:&s brightness:&b alpha:&a]) {
+        // 压低过亮亮度至 0.24~0.44 区间，保留色彩氛围同时确保前景白色文案清晰可读
+        CGFloat clampedB = MAX(0.22, MIN(0.44, b * 0.62));
+        CGFloat clampedS = MIN(0.75, MAX(0.18, s));
+        return [UIColor colorWithHue:h saturation:clampedS brightness:clampedB alpha:1.0];
+    }
+    return fallback;
+}
+
 #pragma mark - Colors
 
 + (UIColor *)backgroundColor      { return [self colorWithHex:0x121212 alpha:1.0]; }

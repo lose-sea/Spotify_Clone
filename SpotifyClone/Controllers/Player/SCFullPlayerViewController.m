@@ -20,8 +20,10 @@
 
 @property (nonatomic, strong) CAGradientLayer *bgGradientLayer;
 @property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) UILabel *sourcePrefixLabel;
 @property (nonatomic, strong) UILabel *sourceLabel;
 @property (nonatomic, strong) UIImageView *coverView;
+@property (nonatomic, strong) UIView *lyricCardView;
 @property (nonatomic, strong) UILabel *liveLineLabel;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *artistLabel;
@@ -88,15 +90,21 @@
         make.width.equalTo(_scrollView);
     }];
 
-    // 1. 顶栏（收起 + 来源 + 更多）
+    // 1. 顶栏（收起 + 两行来源标题 + 更多，对照图 12）
     UIButton *downBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     [downBtn setImage:[UIImage systemImageNamed:@"chevron.down"] forState:UIControlStateNormal];
     downBtn.tintColor = [SCTheme textPrimaryColor];
     [downBtn addTarget:self action:@selector(handleClose) forControlEvents:UIControlEventTouchUpInside];
 
+    _sourcePrefixLabel = [[UILabel alloc] init];
+    _sourcePrefixLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
+    _sourcePrefixLabel.textColor = [[SCTheme textPrimaryColor] colorWithAlphaComponent:0.78];
+    _sourcePrefixLabel.textAlignment = NSTextAlignmentCenter;
+    _sourcePrefixLabel.text = @"播放自“歌单”";
+
     _sourceLabel = [[UILabel alloc] init];
-    _sourceLabel.font = [SCTheme captionFont];
-    _sourceLabel.textColor = [SCTheme textSecondaryColor];
+    _sourceLabel.font = [SCTheme subheadlineBoldFont];
+    _sourceLabel.textColor = [SCTheme textPrimaryColor];
     _sourceLabel.textAlignment = NSTextAlignmentCenter;
     _sourceLabel.text = @"正在播放";
 
@@ -168,10 +176,11 @@
     UIButton *shareBtn = [self buildControlButton:@"square.and.arrow.up" size:20.0 action:@selector(handleShare)];
     UIButton *queueBtn = [self buildControlButton:@"list.bullet" size:20.0 action:@selector(handleQueue)];
 
-    // 8. 歌词预览圆角卡片（对照 cfab4950...jpg）
+    // 8. 歌词预览圆角卡片（对照 cfab4950...jpg & 图 12）
     UIView *lyricCard = [[UIView alloc] init];
     lyricCard.backgroundColor = [SCTheme colorWithHex:0x274C3A alpha:0.95];
     lyricCard.layer.cornerRadius = SCCornerRadiusLarge;
+    self.lyricCardView = lyricCard;
     UITapGestureRecognizer *lyricTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleOpenFullLyric)];
     [lyricCard addGestureRecognizer:lyricTap];
 
@@ -197,7 +206,7 @@
     [lyricCard addSubview:_lyricPreviewLabel];
     [lyricCard addSubview:showLyricBtn];
 
-    NSArray *subs = @[downBtn, _sourceLabel, moreBtn, _coverView, _liveLineLabel,
+    NSArray *subs = @[downBtn, _sourcePrefixLabel, _sourceLabel, moreBtn, _coverView, _liveLineLabel,
                       _titleLabel, _artistLabel, _badgeLabel, _likeButton,
                       _progressSlider, _elapsedLabel, _totalLabel,
                       _shuffleButton, prevBtn, _playPauseButton, nextBtn, _repeatButton,
@@ -214,10 +223,14 @@
         make.right.equalTo(content).offset(-16.0);
         make.size.mas_equalTo(CGSizeMake(40.0, 40.0));
     }];
-    [_sourceLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.centerY.equalTo(downBtn);
+    [_sourcePrefixLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.bottom.equalTo(downBtn.mas_centerY).offset(-1.0);
         make.left.equalTo(downBtn.mas_right).offset(8.0);
         make.right.equalTo(moreBtn.mas_left).offset(-8.0);
+    }];
+    [_sourceLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(downBtn.mas_centerY).offset(1.0);
+        make.left.right.equalTo(_sourcePrefixLabel);
     }];
     [_coverView mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(downBtn.mas_bottom).offset(20.0);
@@ -342,7 +355,8 @@
 - (void)syncAll {
     SCMusicPlayerManager *pm = [SCMusicPlayerManager sharedManager];
     SCSongModel *song = pm.currentSong;
-    self.sourceLabel.text = song.albumName.length > 0 ? [NSString stringWithFormat:@"播放自「%@」", song.albumName] : @"正在播放";
+    self.sourcePrefixLabel.text = song.albumName.length > 0 ? @"播放自“专辑”" : @"正在播放";
+    self.sourceLabel.text = song.albumName.length > 0 ? song.albumName : (song.artistName ?: @"SpotifyClone");
     self.titleLabel.text = song.name ?: @"未选择歌曲";
     self.artistLabel.text = song.artistName ?: @"";
 
@@ -355,7 +369,18 @@
     }
 
     NSURL *coverURL = [SCURLHelper imageURLWithString:song.coverURL size:640];
-    [self.coverView sd_setImageWithURL:coverURL placeholderImage:[UIImage systemImageNamed:@"music.note"]];
+    __weak typeof(self) weakSelf = self;
+    [self.coverView sd_setImageWithURL:coverURL
+                      placeholderImage:[UIImage systemImageNamed:@"music.note"]
+                             completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
+        UIColor *dominant = [SCTheme dominantDarkTintFromImage:image fallback:[SCTheme colorWithHex:0x1E3D2F alpha:1.0]];
+        weakSelf.bgGradientLayer.colors = @[
+            (id)dominant.CGColor,
+            (id)[dominant colorWithAlphaComponent:0.55].CGColor,
+            (id)[SCTheme backgroundColor].CGColor
+        ];
+        weakSelf.lyricCardView.backgroundColor = [dominant colorWithAlphaComponent:0.92];
+    }];
 
     BOOL liked = [[SCLibraryManager sharedManager] isSongLiked:song.songId];
     [self.likeButton setImage:[UIImage systemImageNamed:(liked ? @"checkmark.circle.fill" : @"plus.circle")] forState:UIControlStateNormal];

@@ -2,6 +2,11 @@
 //  SCHomeViewController.m
 //  SpotifyClone
 //
+//  严格参考 Spotify_product 视觉体系与交互的真实数据首页：
+//  - 顶部头像 + 联动胶囊栏（全部 / [音乐 → 弹簧展开 关注中] / 播客 / 有声书）
+//  - 「全部 / 音乐」6 大真实在线分区：快捷网格 → 今日推荐 → 推荐电台（三连头像彩卡）→ 收录专辑（带标签）→ 你最爱的艺人 → 为你精选歌单
+//  - 「关注中」单列最新发布彩色大卡片：优先拉取 WCDB 已关注艺人的热门单曲，未关注时回退最新推荐新歌
+//
 
 #import "SCHomeViewController.h"
 #import "../Detail/SCPlaylistDetailViewController.h"
@@ -9,29 +14,41 @@
 #import "../Detail/SCArtistDetailViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCURLHelper.h"
+#import "../../Utils/SCToast.h"
 #import "../../Services/SCMusicService.h"
 #import "../../Managers/SCUserManager.h"
 #import "../../Managers/SCLibraryManager.h"
 #import "../../Managers/SCMusicPlayerManager.h"
 #import "../../Views/Common/SCMediaCardCell.h"
 #import "../../Views/Common/SCSongTableViewCell.h"
+#import "../../Views/Home/SCHomeCells.h"
 #import <Masonry/Masonry.h>
 
-typedef NS_ENUM(NSInteger, SCHomeSection) {
-    SCHomeSectionQuickAccess = 0,
-    SCHomeSectionStartListening,
-    SCHomeSectionRecommended,
-    SCHomeSectionTopArtists,
-    SCHomeSectionNewAlbums,
-    SCHomeSectionTopLists,
-    SCHomeSectionCount
+typedef NS_ENUM(NSInteger, SCHomeSectionType) {
+    SCHomeSectionTypeShortcutGrid = 0,
+    SCHomeSectionTypeTodayPicks,
+    SCHomeSectionTypeRadioPicks,
+    SCHomeSectionTypeFavoriteAlbums,
+    SCHomeSectionTypeFavoriteArtists,
+    SCHomeSectionTypeCuratedPlaylists,
+    SCHomeSectionTypeFollowingReleases
 };
 
 @interface SCHomeViewController () <UICollectionViewDataSource, UICollectionViewDelegate>
 
+@property (nonatomic, strong) UIView *topHeaderView;
 @property (nonatomic, strong) UIButton *avatarButton;
-@property (nonatomic, strong) NSArray<UIButton *> *chipButtons;
-@property (nonatomic, assign) NSInteger selectedChipIndex; // 0:全部 1:音乐 2:关注中 3:播客 4:有声书
+@property (nonatomic, strong) UIScrollView *chipScrollView;
+@property (nonatomic, strong) UIStackView *chipStackView;
+
+@property (nonatomic, strong) UIButton *allChipButton;
+@property (nonatomic, strong) UIView *musicGroupContainer;
+@property (nonatomic, strong) UIButton *musicChipButton;
+@property (nonatomic, strong) UIButton *followingChipButton;
+@property (nonatomic, strong) UIButton *podcastChipButton;
+@property (nonatomic, strong) UIButton *audiobookChipButton;
+
+@property (nonatomic, assign) NSInteger selectedFilterIndex; // 0:全部 1:音乐 2:关注中
 
 @property (nonatomic, strong) UICollectionView *collectionView;
 @property (nonatomic, strong) UIRefreshControl *refreshControl;
@@ -41,7 +58,13 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
 @property (nonatomic, strong) UIButton *retryButton;
 
 @property (nonatomic, strong, nullable) SCHomeFeedPayload *feed;
+@property (nonatomic, copy) NSArray<NSNumber *> *activeSections;
+
+// 「关注中」优先展示 WCDB 已关注艺人的热门单曲，无关注时回退最新推荐新歌
 @property (nonatomic, copy) NSArray<SCFavoriteRecord *> *followedArtists;
+@property (nonatomic, copy) NSArray<SCSongModel *> *followedArtistSongs;
+@property (nonatomic, copy) NSArray<UIColor *> *radioPalette;
+@property (nonatomic, copy) NSArray<UIColor *> *releaseCardPalette;
 
 @end
 
@@ -50,7 +73,26 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [SCTheme backgroundColor];
+    self.selectedFilterIndex = 0;
+    self.activeSections = @[];
     self.followedArtists = @[];
+    self.followedArtistSongs = @[];
+
+    self.radioPalette = @[
+        [SCTheme colorWithHex:0xFFA276 alpha:1.0], // 暖橘
+        [SCTheme colorWithHex:0xFF9EBC alpha:1.0], // 粉红
+        [SCTheme colorWithHex:0x94E2AE alpha:1.0], // 薄荷绿
+        [SCTheme colorWithHex:0xFACE72 alpha:1.0], // 暖黄
+        [SCTheme colorWithHex:0xB2A8F6 alpha:1.0], // 浅紫
+        [SCTheme colorWithHex:0x86D4EE alpha:1.0]  // 天蓝
+    ];
+    self.releaseCardPalette = @[
+        [SCTheme colorWithHex:0x2A384A alpha:1.0],
+        [SCTheme colorWithHex:0x442A34 alpha:1.0],
+        [SCTheme colorWithHex:0x22463A alpha:1.0],
+        [SCTheme colorWithHex:0x4A3624 alpha:1.0]
+    ];
+
     [self setupTopHeaderBar];
     [self setupCollectionView];
     [self setupStateOverlay];
@@ -63,71 +105,137 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-#pragma mark - UI Setup
+#pragma mark - 顶部联动胶囊栏（1:1 复刻 Spotify_product 音乐 → 弹出关注中）
 
 - (void)setupTopHeaderBar {
-    UIView *headerBar = [[UIView alloc] init];
-    headerBar.backgroundColor = [SCTheme backgroundColor];
-    [self.view addSubview:headerBar];
-    [headerBar mas_makeConstraints:^(MASConstraintMaker *make) {
+    self.topHeaderView = [[UIView alloc] init];
+    self.topHeaderView.backgroundColor = [SCTheme backgroundColor];
+    [self.view addSubview:self.topHeaderView];
+
+    self.avatarButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.avatarButton.layer.cornerRadius = SCHeaderAvatarSize * 0.5;
+    self.avatarButton.clipsToBounds = YES;
+    self.avatarButton.titleLabel.font = [SCTheme bodyBoldFont];
+    [self.avatarButton setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
+    [self.avatarButton addTarget:self action:@selector(handleAvatarTap) forControlEvents:UIControlEventTouchUpInside];
+    [self.topHeaderView addSubview:self.avatarButton];
+
+    self.chipScrollView = [[UIScrollView alloc] init];
+    self.chipScrollView.showsHorizontalScrollIndicator = NO;
+    self.chipScrollView.alwaysBounceHorizontal = YES;
+    [self.topHeaderView addSubview:self.chipScrollView];
+
+    self.chipStackView = [[UIStackView alloc] init];
+    self.chipStackView.axis = UILayoutConstraintAxisHorizontal;
+    self.chipStackView.spacing = 8.0;
+    self.chipStackView.alignment = UIStackViewAlignmentCenter;
+    [self.chipScrollView addSubview:self.chipStackView];
+
+    self.allChipButton       = [self buildChipButtonWithTitle:@"全部" tag:0];
+    self.musicChipButton     = [self buildChipButtonWithTitle:@"音乐" tag:1];
+    self.followingChipButton = [self buildChipButtonWithTitle:@"关注中" tag:2];
+    self.podcastChipButton   = [self buildChipButtonWithTitle:@"播客" tag:3];
+    self.audiobookChipButton = [self buildChipButtonWithTitle:@"有声书" tag:4];
+
+    self.musicGroupContainer = [[UIView alloc] init];
+    self.musicGroupContainer.backgroundColor = [SCTheme cardColor];
+    self.musicGroupContainer.layer.cornerRadius = SCChipHeight * 0.5;
+    self.musicGroupContainer.clipsToBounds = YES;
+
+    UIStackView *musicInnerStack = [[UIStackView alloc] initWithArrangedSubviews:@[self.musicChipButton, self.followingChipButton]];
+    musicInnerStack.axis = UILayoutConstraintAxisHorizontal;
+    musicInnerStack.spacing = 0.0;
+    musicInnerStack.alignment = UIStackViewAlignmentCenter;
+    [self.musicGroupContainer addSubview:musicInnerStack];
+    [musicInnerStack mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(self.musicGroupContainer);
+    }];
+
+    [self.chipStackView addArrangedSubview:self.allChipButton];
+    [self.chipStackView addArrangedSubview:self.musicGroupContainer];
+    [self.chipStackView addArrangedSubview:self.podcastChipButton];
+    [self.chipStackView addArrangedSubview:self.audiobookChipButton];
+
+    [self.topHeaderView mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop);
         make.left.right.equalTo(self.view);
         make.height.mas_equalTo(52.0);
     }];
-
-    _avatarButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    _avatarButton.layer.cornerRadius = SCHeaderAvatarSize * 0.5;
-    _avatarButton.clipsToBounds = YES;
-    _avatarButton.titleLabel.font = [SCTheme bodyBoldFont];
-    [_avatarButton setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
-    [_avatarButton addTarget:self action:@selector(handleAvatarTap) forControlEvents:UIControlEventTouchUpInside];
-    [headerBar addSubview:_avatarButton];
-
-    [_avatarButton mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(headerBar).offset(SCMarginHorizontal);
-        make.centerY.equalTo(headerBar);
+    [self.avatarButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(self.topHeaderView).offset(SCMarginHorizontal);
+        make.centerY.equalTo(self.topHeaderView);
         make.size.mas_equalTo(CGSizeMake(SCHeaderAvatarSize, SCHeaderAvatarSize));
     }];
-
-    UIScrollView *chipScroll = [[UIScrollView alloc] init];
-    chipScroll.showsHorizontalScrollIndicator = NO;
-    [headerBar addSubview:chipScroll];
-    [chipScroll mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(_avatarButton.mas_right).offset(10.0);
-        make.right.top.bottom.equalTo(headerBar);
+    [self.chipScrollView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(self.avatarButton.mas_right).offset(10.0);
+        make.right.top.bottom.equalTo(self.topHeaderView);
+    }];
+    [self.chipStackView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(self.chipScrollView);
+        make.right.equalTo(self.chipScrollView).offset(-SCMarginHorizontal);
+        make.top.bottom.equalTo(self.chipScrollView);
+        make.height.equalTo(self.chipScrollView);
     }];
 
-    NSArray<NSString *> *titles = @[@"全部", @"音乐", @"关注中", @"播客", @"有声书"];
-    NSMutableArray<UIButton *> *buttons = [NSMutableArray arrayWithCapacity:titles.count];
-    UIStackView *chipStack = [[UIStackView alloc] init];
-    chipStack.axis = UILayoutConstraintAxisHorizontal;
-    chipStack.spacing = 8.0;
-    chipStack.alignment = UIStackViewAlignmentCenter;
-    [chipScroll addSubview:chipStack];
-
-    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
-        UIButton *chip = [UIButton buttonWithType:UIButtonTypeSystem];
-        chip.tag = i;
-        [chip setTitle:titles[i] forState:UIControlStateNormal];
-        chip.titleLabel.font = [SCTheme subheadlineBoldFont];
-        chip.layer.cornerRadius = SCChipHeight * 0.5;
-        chip.contentEdgeInsets = UIEdgeInsetsMake(0, 16.0, 0, 16.0);
-        [chip addTarget:self action:@selector(handleChipTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [chip mas_makeConstraints:^(MASConstraintMaker *make) { make.height.mas_equalTo(SCChipHeight); }];
-        [chipStack addArrangedSubview:chip];
-        [buttons addObject:chip];
-    }
-    self.chipButtons = buttons;
-
-    [chipStack mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(chipScroll);
-        make.right.equalTo(chipScroll).offset(-SCMarginHorizontal);
-        make.centerY.equalTo(chipScroll);
-        make.height.equalTo(chipScroll);
-    }];
-
-    [self updateChipStyles];
+    [self updateChipStylesAnimated:NO];
 }
+
+- (UIButton *)buildChipButtonWithTitle:(NSString *)title tag:(NSInteger)tag {
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    btn.tag = tag;
+    [btn setTitle:title forState:UIControlStateNormal];
+    btn.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+    btn.layer.cornerRadius = SCChipHeight * 0.5;
+    btn.contentEdgeInsets = UIEdgeInsetsMake(0, 16.0, 0, 16.0);
+    [btn addTarget:self action:@selector(handleChipTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [btn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.height.mas_equalTo(SCChipHeight);
+    }];
+    return btn;
+}
+
+- (void)updateChipStylesAnimated:(BOOL)animated {
+    BOOL isAll       = (self.selectedFilterIndex == 0);
+    BOOL isMusic     = (self.selectedFilterIndex == 1);
+    BOOL isFollowing = (self.selectedFilterIndex == 2);
+    BOOL showFollowing = (isMusic || isFollowing);
+
+    void (^applyChanges)(void) = ^{
+        self.allChipButton.backgroundColor = isAll ? [SCTheme brandGreenColor] : [SCTheme cardColor];
+        [self.allChipButton setTitleColor:(isAll ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
+
+        self.followingChipButton.hidden = !showFollowing;
+        self.followingChipButton.alpha = showFollowing ? 1.0 : 0.0;
+
+        UIColor *activeSubGreen = [SCTheme colorWithHex:0x169C44 alpha:1.0];
+        self.musicGroupContainer.backgroundColor = isFollowing ? activeSubGreen : [SCTheme cardColor];
+        self.musicChipButton.backgroundColor = showFollowing ? [SCTheme brandGreenColor] : [UIColor clearColor];
+        [self.musicChipButton setTitleColor:(showFollowing ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
+        self.followingChipButton.backgroundColor = [UIColor clearColor];
+        [self.followingChipButton setTitleColor:(isFollowing ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
+
+        self.podcastChipButton.backgroundColor = [SCTheme cardColor];
+        [self.podcastChipButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
+        self.audiobookChipButton.backgroundColor = [SCTheme cardColor];
+        [self.audiobookChipButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
+
+        [self.topHeaderView layoutIfNeeded];
+    };
+
+    if (animated) {
+        [UIView animateWithDuration:0.24
+                              delay:0
+             usingSpringWithDamping:0.9
+              initialSpringVelocity:0.4
+                            options:UIViewAnimationOptionCurveEaseInOut
+                         animations:applyChanges
+                         completion:nil];
+    } else {
+        applyChanges();
+    }
+}
+
+#pragma mark - UICollectionView + CompositionalLayout
 
 - (void)setupCollectionView {
     UICollectionViewCompositionalLayout *layout = [self buildCompositionalLayout];
@@ -136,11 +244,13 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
     _collectionView.dataSource = self;
     _collectionView.delegate = self;
     _collectionView.showsVerticalScrollIndicator = NO;
-    _collectionView.contentInset = UIEdgeInsetsMake(8.0, 0, SCMiniPlayerHeight + 28.0, 0);
+    _collectionView.contentInset = UIEdgeInsetsMake(6.0, 0, SCMiniPlayerHeight + 34.0, 0);
 
     [_collectionView registerClass:[SCQuickAccessCell class] forCellWithReuseIdentifier:@"QuickCell"];
-    [_collectionView registerClass:[SCHomeSongRowCell class] forCellWithReuseIdentifier:@"SongRowCell"];
-    [_collectionView registerClass:[SCMediaCardCell class] forCellWithReuseIdentifier:@"CardCell"];
+    [_collectionView registerClass:[SCHomeTagMediaCardCell class] forCellWithReuseIdentifier:@"TagMediaCell"];
+    [_collectionView registerClass:[SCHomeRadioCardCell class] forCellWithReuseIdentifier:@"RadioCell"];
+    [_collectionView registerClass:[SCHomeArtistCircleCell class] forCellWithReuseIdentifier:@"ArtistCircleCell"];
+    [_collectionView registerClass:[SCHomeReleaseCardCell class] forCellWithReuseIdentifier:@"ReleaseCardCell"];
     [_collectionView registerClass:[SCSectionHeaderView class]
         forSupplementaryViewOfKind:UICollectionElementKindSectionHeader
                withReuseIdentifier:@"Header"];
@@ -152,7 +262,7 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
 
     [self.view addSubview:_collectionView];
     [_collectionView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(52.0);
+        make.top.equalTo(self.topHeaderView.mas_bottom);
         make.left.right.bottom.equalTo(self.view);
     }];
 
@@ -201,63 +311,64 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
 - (UICollectionViewCompositionalLayout *)buildCompositionalLayout {
     __weak typeof(self) weakSelf = self;
     return [[UICollectionViewCompositionalLayout alloc] initWithSectionProvider:^NSCollectionLayoutSection * _Nullable(NSInteger sectionIndex, id<NSCollectionLayoutEnvironment> env) {
-        // 关注中模式仅展示圆形艺人卡网格
-        if (weakSelf.selectedChipIndex == 2) {
-            return [weakSelf buildHorizontalCardSectionWithWidth:140.0 height:190.0 hasHeader:YES];
-        }
-        switch ((SCHomeSection)sectionIndex) {
-            case SCHomeSectionQuickAccess: {
-                NSCollectionLayoutSize *itemSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:0.5]
-                                                                                  heightDimension:[NSCollectionLayoutDimension absoluteDimension:56.0]];
-                NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:itemSize];
-                NSCollectionLayoutSize *groupSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
-                                                                                   heightDimension:[NSCollectionLayoutDimension absoluteDimension:56.0]];
-                NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup horizontalGroupWithLayoutSize:groupSize subitem:item count:2];
-                group.interItemSpacing = [NSCollectionLayoutSpacing fixedSpacing:8.0];
-
-                NSCollectionLayoutSection *sec = [NSCollectionLayoutSection sectionWithGroup:group];
-                sec.interGroupSpacing = 8.0;
-                sec.contentInsets = NSDirectionalEdgeInsetsMake(4.0, SCMarginHorizontal, 20.0, SCMarginHorizontal);
-                return sec;
-            }
-            case SCHomeSectionStartListening: {
-                // 对照截图 58c4f651...jpg：每列 3 首垂直排列，横向分页滚动！
-                NSCollectionLayoutSize *itemSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
-                                                                                  heightDimension:[NSCollectionLayoutDimension absoluteDimension:60.0]];
-                NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:itemSize];
-                NSCollectionLayoutSize *colSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:0.86]
-                                                                                 heightDimension:[NSCollectionLayoutDimension absoluteDimension:188.0]];
-                NSCollectionLayoutGroup *colGroup = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:colSize subitem:item count:3];
-                colGroup.interItemSpacing = [NSCollectionLayoutSpacing fixedSpacing:4.0];
-
-                NSCollectionLayoutSection *sec = [NSCollectionLayoutSection sectionWithGroup:colGroup];
-                sec.orthogonalScrollingBehavior = UICollectionLayoutSectionOrthogonalScrollingBehaviorGroupPaging;
-                sec.interGroupSpacing = 12.0;
-                sec.contentInsets = NSDirectionalEdgeInsetsMake(8.0, SCMarginHorizontal, 24.0, SCMarginHorizontal);
-                sec.boundarySupplementaryItems = @[[weakSelf buildHeaderItemWithHeight:48.0]];
-                return sec;
-            }
-            case SCHomeSectionTopArtists:
-                return [weakSelf buildHorizontalCardSectionWithWidth:140.0 height:180.0 hasHeader:YES];
-            default:
-                return [weakSelf buildHorizontalCardSectionWithWidth:152.0 height:206.0 hasHeader:YES];
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || sectionIndex >= (NSInteger)strongSelf.activeSections.count) return nil;
+        SCHomeSectionType type = (SCHomeSectionType)[strongSelf.activeSections[sectionIndex] integerValue];
+        switch (type) {
+            case SCHomeSectionTypeShortcutGrid:
+                return [strongSelf shortcutGridSectionLayout];
+            case SCHomeSectionTypeTodayPicks:
+            case SCHomeSectionTypeRadioPicks:
+            case SCHomeSectionTypeCuratedPlaylists:
+                return [strongSelf horizontalCardSectionWithWidth:152.0 height:206.0];
+            case SCHomeSectionTypeFavoriteAlbums:
+                return [strongSelf horizontalCardSectionWithWidth:152.0 height:222.0];
+            case SCHomeSectionTypeFavoriteArtists:
+                return [strongSelf horizontalCardSectionWithWidth:146.0 height:186.0];
+            case SCHomeSectionTypeFollowingReleases:
+                return [strongSelf releaseCardListSectionLayout];
         }
     }];
 }
 
-- (NSCollectionLayoutSection *)buildHorizontalCardSectionWithWidth:(CGFloat)w height:(CGFloat)h hasHeader:(BOOL)hasHeader {
-    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension absoluteDimension:w]
-                                                                heightDimension:[NSCollectionLayoutDimension absoluteDimension:h]];
-    NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:size];
-    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup horizontalGroupWithLayoutSize:size subitems:@[item]];
-    NSCollectionLayoutSection *sec = [NSCollectionLayoutSection sectionWithGroup:group];
-    sec.orthogonalScrollingBehavior = UICollectionLayoutSectionOrthogonalScrollingBehaviorContinuous;
-    sec.interGroupSpacing = 12.0;
-    sec.contentInsets = NSDirectionalEdgeInsetsMake(10.0, SCMarginHorizontal, 24.0, SCMarginHorizontal);
-    if (hasHeader) {
-        sec.boundarySupplementaryItems = @[[self buildHeaderItemWithHeight:36.0]];
-    }
-    return sec;
+- (NSCollectionLayoutSection *)shortcutGridSectionLayout {
+    NSCollectionLayoutSize *itemSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:0.5]
+                                                                      heightDimension:[NSCollectionLayoutDimension absoluteDimension:56.0]];
+    NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:itemSize];
+    NSCollectionLayoutSize *groupSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
+                                                                       heightDimension:[NSCollectionLayoutDimension absoluteDimension:56.0]];
+    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup horizontalGroupWithLayoutSize:groupSize subitem:item count:2];
+    group.interItemSpacing = [NSCollectionLayoutSpacing fixedSpacing:8.0];
+
+    NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
+    section.interGroupSpacing = 8.0;
+    section.contentInsets = NSDirectionalEdgeInsetsMake(6.0, SCMarginHorizontal, 16.0, SCMarginHorizontal);
+    return section;
+}
+
+- (NSCollectionLayoutSection *)horizontalCardSectionWithWidth:(CGFloat)width height:(CGFloat)height {
+    NSCollectionLayoutSize *itemSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension absoluteDimension:width]
+                                                                      heightDimension:[NSCollectionLayoutDimension absoluteDimension:height]];
+    NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:itemSize];
+    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup horizontalGroupWithLayoutSize:itemSize subitems:@[item]];
+    NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
+    section.orthogonalScrollingBehavior = UICollectionLayoutSectionOrthogonalScrollingBehaviorContinuous;
+    section.interGroupSpacing = 12.0;
+    section.contentInsets = NSDirectionalEdgeInsetsMake(4.0, SCMarginHorizontal, 18.0, SCMarginHorizontal);
+    section.boundarySupplementaryItems = @[[self buildHeaderItemWithHeight:42.0]];
+    return section;
+}
+
+- (NSCollectionLayoutSection *)releaseCardListSectionLayout {
+    NSCollectionLayoutSize *itemSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
+                                                                      heightDimension:[NSCollectionLayoutDimension absoluteDimension:196.0]];
+    NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:itemSize];
+    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:itemSize subitems:@[item]];
+    NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
+    section.interGroupSpacing = 14.0;
+    section.contentInsets = NSDirectionalEdgeInsetsMake(6.0, SCMarginHorizontal, 24.0, SCMarginHorizontal);
+    section.boundarySupplementaryItems = @[[self buildHeaderItemWithHeight:42.0]];
+    return section;
 }
 
 - (NSCollectionLayoutBoundarySupplementaryItem *)buildHeaderItemWithHeight:(CGFloat)h {
@@ -268,12 +379,12 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
                                                                                       alignment:NSRectAlignmentTop];
 }
 
-#pragma mark - Data & Notifications
+#pragma mark - 数据拉取与分区构建
 
 - (void)bindNotifications {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshAvatar) name:SCUserDidChangeNotification object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadForPlayerOrLibrary) name:SCPlayerTrackDidChangeNotification object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(loadFollowedArtists) name:SCLibraryDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadVisibleCells) name:SCPlayerTrackDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLibraryDidChange) name:SCLibraryDidChangeNotification object:nil];
 }
 
 - (void)refreshAvatar {
@@ -282,8 +393,15 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
     self.avatarButton.backgroundColor = u.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
 }
 
-- (void)reloadForPlayerOrLibrary {
+- (void)reloadVisibleCells {
     [self.collectionView reloadData];
+}
+
+- (void)handleLibraryDidChange {
+    [self loadFollowedArtistsAndSongs];
+    if (self.selectedFilterIndex == 2) {
+        [self.collectionView reloadData];
+    }
 }
 
 - (void)fetchHomeData {
@@ -302,153 +420,253 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
             return;
         }
         weakSelf.feed = payload;
-        [weakSelf applyChipFilter];
+        [weakSelf rebuildSections];
     }];
-    [self loadFollowedArtists];
+    [self loadFollowedArtistsAndSongs];
 }
 
-- (void)loadFollowedArtists {
+/// 优先拉取 WCDB 已关注艺人的真实热门单曲（最多并发查 4 位艺人，交替聚合最新单曲）
+- (void)loadFollowedArtistsAndSongs {
     __weak typeof(self) weakSelf = self;
     [[SCLibraryManager sharedManager] fetchFavoritesByType:SCFavoriteTargetArtist completion:^(NSArray<SCFavoriteRecord *> *records) {
-        weakSelf.followedArtists = records;
-        if (weakSelf.selectedChipIndex == 2) {
-            [weakSelf applyChipFilter];
+        weakSelf.followedArtists = records ?: @[];
+        if (weakSelf.followedArtists.count == 0) {
+            weakSelf.followedArtistSongs = @[];
+            if (weakSelf.selectedFilterIndex == 2) [weakSelf rebuildSections];
+            return;
         }
+
+        NSInteger limitArtists = MIN((NSInteger)weakSelf.followedArtists.count, 4);
+        dispatch_group_t group = dispatch_group_create();
+        NSMutableArray<NSArray<SCSongModel *> *> *buckets = [NSMutableArray arrayWithCapacity:limitArtists];
+        for (NSInteger i = 0; i < limitArtists; i++) [buckets addObject:@[]];
+
+        for (NSInteger i = 0; i < limitArtists; i++) {
+            SCFavoriteRecord *rec = weakSelf.followedArtists[i];
+            dispatch_group_enter(group);
+            [SCMusicService fetchArtistDetailWithId:rec.targetId completion:^(SCArtistModel * _Nullable artist,
+                                                                              NSArray<SCSongModel *> * _Nullable hotSongs,
+                                                                              NSArray<SCAlbumModel *> * _Nullable albums,
+                                                                              NSString * _Nullable fullDesc,
+                                                                              NSError * _Nullable error) {
+                if (hotSongs.count > 0) {
+                    NSInteger take = MIN((NSInteger)hotSongs.count, 3);
+                    buckets[i] = [hotSongs subarrayWithRange:NSMakeRange(0, take)];
+                }
+                dispatch_group_leave(group);
+            }];
+        }
+
+        dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+            NSMutableArray<SCSongModel *> *merged = [NSMutableArray array];
+            NSMutableSet<NSString *> *seen = [NSMutableSet set];
+            for (NSInteger round = 0; round < 3; round++) {
+                for (NSArray<SCSongModel *> *b in buckets) {
+                    if (round < (NSInteger)b.count) {
+                        SCSongModel *s = b[round];
+                        if (s.songId.length > 0 && ![seen containsObject:s.songId]) {
+                            [seen addObject:s.songId];
+                            [merged addObject:s];
+                        }
+                    }
+                }
+            }
+            weakSelf.followedArtistSongs = merged;
+            if (weakSelf.selectedFilterIndex == 2) {
+                [weakSelf rebuildSections];
+            }
+        });
     }];
 }
+
+- (NSArray<SCSongModel *> *)currentReleaseSongs {
+    if (self.followedArtistSongs.count > 0) {
+        return self.followedArtistSongs;
+    }
+    NSArray<SCSongModel *> *fallback = self.feed.listenSongs ?: @[];
+    return fallback.count > 8 ? [fallback subarrayWithRange:NSMakeRange(0, 8)] : fallback;
+}
+
+- (void)rebuildSections {
+    NSMutableArray<NSNumber *> *secs = [NSMutableArray array];
+    if (self.selectedFilterIndex == 2) {
+        if ([self currentReleaseSongs].count > 0) {
+            [secs addObject:@(SCHomeSectionTypeFollowingReleases)];
+        }
+    } else if (self.feed) {
+        if (self.feed.quickPlaylists.count >= 2)       [secs addObject:@(SCHomeSectionTypeShortcutGrid)];
+        if (self.feed.listenSongs.count > 0)           [secs addObject:@(SCHomeSectionTypeTodayPicks)];
+        if (self.feed.topArtists.count >= 3)           [secs addObject:@(SCHomeSectionTypeRadioPicks)];
+        if (self.feed.latestAlbums.count > 0)          [secs addObject:@(SCHomeSectionTypeFavoriteAlbums)];
+        if (self.feed.topArtists.count > 0)            [secs addObject:@(SCHomeSectionTypeFavoriteArtists)];
+        if (self.feed.recommendedPlaylists.count > 0)  [secs addObject:@(SCHomeSectionTypeCuratedPlaylists)];
+    }
+
+    self.activeSections = secs;
+    self.stateOverlayView.hidden = (secs.count > 0 || self.feed != nil);
+    [self.collectionView reloadData];
+}
+
+#pragma mark - 顶部交互事件
 
 - (void)handleAvatarTap {
     if (self.onAvatarTap) self.onAvatarTap();
 }
 
 - (void)handleChipTapped:(UIButton *)sender {
-    self.selectedChipIndex = sender.tag;
-    [self updateChipStyles];
-    [self applyChipFilter];
-}
-
-- (void)updateChipStyles {
-    for (UIButton *chip in self.chipButtons) {
-        BOOL selected = (chip.tag == self.selectedChipIndex);
-        chip.backgroundColor = selected ? [SCTheme brandGreenColor] : [SCTheme cardColor];
-        [chip setTitleColor:(selected ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
-    }
-}
-
-- (void)applyChipFilter {
-    if (self.selectedChipIndex == 3 || self.selectedChipIndex == 4) {
-        NSString *name = (self.selectedChipIndex == 3) ? @"播客" : @"有声书";
-        self.stateTitleLabel.text = [NSString stringWithFormat:@"「%@」频道暂未支持\n本地网易云 API 当前仅提供音乐曲库内容", name];
-        self.retryButton.hidden = YES;
-        self.stateOverlayView.hidden = NO;
+    if (sender.tag == 3 || sender.tag == 4) {
+        NSString *name = (sender.tag == 3) ? @"播客" : @"有声书";
+        [self presentFrostedUnsupportedAlertForChannel:name];
         return;
     }
-    if (self.selectedChipIndex == 2 && self.followedArtists.count == 0) {
-        self.stateTitleLabel.text = @"你还没有关注任何艺人\n去主页或搜索页点进艺人主页点击「关注」即可在此查看";
-        self.retryButton.hidden = YES;
-        self.stateOverlayView.hidden = NO;
-        return;
+
+    NSInteger targetIndex = sender.tag;
+    if (self.selectedFilterIndex == targetIndex) {
+        if (targetIndex == 2) targetIndex = 1;
+        else if (targetIndex == 1) targetIndex = 0;
+        else return;
     }
-    self.stateOverlayView.hidden = (self.feed != nil || self.selectedChipIndex == 2);
-    [self.collectionView reloadData];
+    self.selectedFilterIndex = targetIndex;
+    [self updateChipStylesAnimated:YES];
+    [self rebuildSections];
+    [self.collectionView setContentOffset:CGPointMake(0, -self.collectionView.contentInset.top) animated:YES];
+}
+
+/// 原生深色毛玻璃警示框（保持当前首页不清空）
+- (void)presentFrostedUnsupportedAlertForChannel:(NSString *)channelName {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"「%@」暂未支持", channelName]
+                                                                   message:@"当前本地网易云 API 仅提供音乐曲库内容，欢迎继续畅听推荐音乐。"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark - UICollectionViewDataSource
 
 - (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)collectionView {
-    if (self.selectedChipIndex == 2) return 1;
-    return self.feed ? SCHomeSectionCount : 0;
+    return (NSInteger)self.activeSections.count;
 }
 
 - (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
-    if (self.selectedChipIndex == 2) return (NSInteger)self.followedArtists.count;
-    switch ((SCHomeSection)section) {
-        case SCHomeSectionQuickAccess:    return (NSInteger)self.feed.quickPlaylists.count;
-        case SCHomeSectionStartListening: return (NSInteger)self.feed.listenSongs.count;
-        case SCHomeSectionRecommended:    return (NSInteger)self.feed.recommendedPlaylists.count;
-        case SCHomeSectionTopArtists:     return (NSInteger)self.feed.topArtists.count;
-        case SCHomeSectionNewAlbums:      return (NSInteger)self.feed.latestAlbums.count;
-        case SCHomeSectionTopLists:       return (NSInteger)self.feed.topLists.count;
-        default: return 0;
+    SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[section] integerValue];
+    switch (type) {
+        case SCHomeSectionTypeShortcutGrid:      return MIN((NSInteger)self.feed.quickPlaylists.count, 6);
+        case SCHomeSectionTypeTodayPicks:        return (NSInteger)self.feed.listenSongs.count;
+        case SCHomeSectionTypeRadioPicks:        return MIN((NSInteger)self.feed.topArtists.count, 6);
+        case SCHomeSectionTypeFavoriteAlbums:    return (NSInteger)self.feed.latestAlbums.count;
+        case SCHomeSectionTypeFavoriteArtists:   return (NSInteger)self.feed.topArtists.count;
+        case SCHomeSectionTypeCuratedPlaylists:  return (NSInteger)self.feed.recommendedPlaylists.count;
+        case SCHomeSectionTypeFollowingReleases: return (NSInteger)[self currentReleaseSongs].count;
     }
 }
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.selectedChipIndex == 2) {
-        SCMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"CardCell" forIndexPath:indexPath];
-        SCFavoriteRecord *rec = self.followedArtists[indexPath.item];
-        [cell configureWithTitle:rec.title subtitle:@"已关注艺人" imageURL:rec.coverURL isCircle:YES];
-        return cell;
-    }
-
-    switch ((SCHomeSection)indexPath.section) {
-        case SCHomeSectionQuickAccess: {
+    SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
+    switch (type) {
+        case SCHomeSectionTypeShortcutGrid: {
             SCQuickAccessCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"QuickCell" forIndexPath:indexPath];
             SCPlaylistModel *pl = self.feed.quickPlaylists[indexPath.item];
             [cell configureWithTitle:pl.name imageURL:pl.coverURL];
             return cell;
         }
-        case SCHomeSectionStartListening: {
-            SCHomeSongRowCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"SongRowCell" forIndexPath:indexPath];
+        case SCHomeSectionTypeTodayPicks: {
+            SCHomeTagMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"TagMediaCell" forIndexPath:indexPath];
             SCSongModel *song = self.feed.listenSongs[indexPath.item];
-            BOOL playing = [[SCMusicPlayerManager sharedManager].currentSong.songId isEqualToString:song.songId];
-            [cell configureWithSong:song isCurrentPlaying:playing];
-            __weak typeof(self) weakSelf = self;
-            cell.onMoreTap = ^{ [SCSongActionHelper presentActionsForSong:song fromViewController:weakSelf removablePlaylistId:nil onUpdated:nil]; };
+            [cell configureWithTitle:song.name subtitle:song.artistName tagText:nil imageURL:song.coverURL];
             return cell;
         }
-        case SCHomeSectionRecommended: {
-            SCMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"CardCell" forIndexPath:indexPath];
-            SCPlaylistModel *pl = self.feed.recommendedPlaylists[indexPath.item];
-            NSString *sub = [NSString stringWithFormat:@"播放 %@ · %ld 首", [SCURLHelper formatPlayCount:pl.playCount], (long)pl.trackCount];
-            [cell configureWithTitle:pl.name subtitle:sub imageURL:pl.coverURL isCircle:NO];
+        case SCHomeSectionTypeRadioPicks: {
+            SCHomeRadioCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"RadioCell" forIndexPath:indexPath];
+            NSArray<SCArtistModel *> *artists = self.feed.topArtists;
+            NSInteger count = (NSInteger)artists.count;
+            SCArtistModel *center = artists[indexPath.item % count];
+            SCArtistModel *left = artists[(indexPath.item + 1) % count];
+            SCArtistModel *right = artists[(indexPath.item + 2) % count];
+            NSString *desc = [NSString stringWithFormat:@"%@、%@、%@ 等相似艺人", center.name, left.name, right.name];
+            UIColor *color = self.radioPalette[indexPath.item % self.radioPalette.count];
+            [cell configureWithArtistName:center.name
+                              description:desc
+                           centerImageURL:center.avatarURL
+                             leftImageURL:left.avatarURL
+                            rightImageURL:right.avatarURL
+                                cardColor:color];
             return cell;
         }
-        case SCHomeSectionTopArtists: {
-            SCMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"CardCell" forIndexPath:indexPath];
+        case SCHomeSectionTypeFavoriteAlbums: {
+            SCHomeTagMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"TagMediaCell" forIndexPath:indexPath];
+            SCAlbumModel *al = self.feed.latestAlbums[indexPath.item];
+            NSString *tag = (al.songCount > 0 && al.songCount <= 5) ? @"EP" : @"专辑";
+            [cell configureWithTitle:al.name subtitle:al.artistName tagText:tag imageURL:al.coverURL];
+            return cell;
+        }
+        case SCHomeSectionTypeFavoriteArtists: {
+            SCHomeArtistCircleCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"ArtistCircleCell" forIndexPath:indexPath];
             SCArtistModel *ar = self.feed.topArtists[indexPath.item];
-            [cell configureWithTitle:ar.name subtitle:@"" imageURL:ar.avatarURL isCircle:YES];
+            [cell configureWithName:ar.name imageURL:ar.avatarURL];
             return cell;
         }
-        case SCHomeSectionNewAlbums: {
-            SCMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"CardCell" forIndexPath:indexPath];
-            SCAlbumModel *alb = self.feed.latestAlbums[indexPath.item];
-            [cell configureWithTitle:alb.name subtitle:alb.artistName imageURL:alb.coverURL isCircle:NO];
+        case SCHomeSectionTypeCuratedPlaylists: {
+            SCHomeTagMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"TagMediaCell" forIndexPath:indexPath];
+            SCPlaylistModel *pl = self.feed.recommendedPlaylists[indexPath.item];
+            NSString *sub = pl.trackCount > 0
+                ? [NSString stringWithFormat:@"歌单・%ld 首歌曲", (long)pl.trackCount]
+                : [NSString stringWithFormat:@"歌单・播放 %@", [SCURLHelper formatPlayCount:pl.playCount]];
+            [cell configureWithTitle:pl.name subtitle:sub tagText:nil imageURL:pl.coverURL];
             return cell;
         }
-        case SCHomeSectionTopLists: {
-            SCMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"CardCell" forIndexPath:indexPath];
-            SCPlaylistModel *pl = self.feed.topLists[indexPath.item];
-            [cell configureWithTitle:pl.name subtitle:pl.desc imageURL:pl.coverURL isCircle:NO];
+        case SCHomeSectionTypeFollowingReleases: {
+            SCHomeReleaseCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"ReleaseCardCell" forIndexPath:indexPath];
+            NSArray<SCSongModel *> *list = [self currentReleaseSongs];
+            SCSongModel *song = list[indexPath.item];
+            UIColor *fallback = self.releaseCardPalette[indexPath.item % self.releaseCardPalette.count];
+            BOOL isLiked = [[SCLibraryManager sharedManager] isSongLiked:song.songId];
+            [cell configureWithSong:song fallbackColor:fallback isLiked:isLiked];
+
+            __weak typeof(self) weakSelf = self;
+            cell.onPlayTap = ^{
+                [[SCMusicPlayerManager sharedManager] playSongs:list startIndex:indexPath.item];
+            };
+            cell.onLikeTap = ^{
+                [[SCLibraryManager sharedManager] toggleLikeSong:song completion:^(BOOL liked) {
+                    [SCToast showMessage:(liked ? @"已添加到「我喜欢的歌曲」" : @"已取消喜欢")];
+                    [weakSelf.collectionView reloadData];
+                }];
+            };
+            cell.onMoreTap = ^{
+                [SCSongActionHelper presentActionsForSong:song fromViewController:weakSelf removablePlaylistId:nil onUpdated:nil];
+            };
             return cell;
         }
-        default:
-            return [collectionView dequeueReusableCellWithReuseIdentifier:@"CardCell" forIndexPath:indexPath];
     }
 }
 
-- (UICollectionReusableView *)collectionView:(UICollectionView *)collectionView viewForSupplementaryElementOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)indexPath {
+- (UICollectionReusableView *)collectionView:(UICollectionView *)collectionView
+           viewForSupplementaryElementOfKind:(NSString *)kind
+                                 atIndexPath:(NSIndexPath *)indexPath {
     SCSectionHeaderView *header = [collectionView dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:@"Header" forIndexPath:indexPath];
-    if (self.selectedChipIndex == 2) {
-        [header configureWithTitle:@"你关注的艺人" subtitle:nil actionTitle:nil];
-        return header;
-    }
-    switch ((SCHomeSection)indexPath.section) {
-        case SCHomeSectionStartListening:
-            [header configureWithTitle:@"开始收听" subtitle:@"体验根据你的音乐品味打造的专属歌曲" actionTitle:nil];
-            break;
-        case SCHomeSectionRecommended:
+    SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
+    switch (type) {
+        case SCHomeSectionTypeTodayPicks:
             [header configureWithTitle:@"今日推荐" subtitle:nil actionTitle:nil];
             break;
-        case SCHomeSectionTopArtists:
-            [header configureWithTitle:@"你最爱的艺人" subtitle:nil actionTitle:nil];
+        case SCHomeSectionTypeRadioPicks:
+            [header configureWithTitle:@"推荐电台" subtitle:nil actionTitle:nil];
             break;
-        case SCHomeSectionNewAlbums:
+        case SCHomeSectionTypeFavoriteAlbums:
             [header configureWithTitle:@"收录你喜爱歌曲的专辑" subtitle:nil actionTitle:nil];
             break;
-        case SCHomeSectionTopLists:
-            [header configureWithTitle:@"热门排行榜" subtitle:nil actionTitle:nil];
+        case SCHomeSectionTypeFavoriteArtists:
+            [header configureWithTitle:@"你最爱的艺人" subtitle:nil actionTitle:nil];
             break;
+        case SCHomeSectionTypeCuratedPlaylists:
+            [header configureWithTitle:@"为你精选歌单" subtitle:nil actionTitle:nil];
+            break;
+        case SCHomeSectionTypeFollowingReleases: {
+            NSString *title = self.followedArtistSongs.count > 0 ? @"关注艺人的最新发布" : @"最新发行推荐";
+            [header configureWithTitle:title subtitle:nil actionTitle:nil];
+            break;
+        }
         default:
             [header configureWithTitle:@"" subtitle:nil actionTitle:nil];
             break;
@@ -459,46 +677,42 @@ typedef NS_ENUM(NSInteger, SCHomeSection) {
 #pragma mark - UICollectionViewDelegate
 
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.selectedChipIndex == 2) {
-        SCFavoriteRecord *rec = self.followedArtists[indexPath.item];
-        SCArtistModel *ar = [[SCArtistModel alloc] init];
-        ar.artistId = rec.targetId;
-        ar.name = rec.title;
-        ar.avatarURL = rec.coverURL;
-        [self.navigationController pushViewController:[[SCArtistDetailViewController alloc] initWithArtist:ar] animated:YES];
-        return;
-    }
-
-    switch ((SCHomeSection)indexPath.section) {
-        case SCHomeSectionQuickAccess: {
+    SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
+    switch (type) {
+        case SCHomeSectionTypeShortcutGrid: {
             SCPlaylistModel *pl = self.feed.quickPlaylists[indexPath.item];
             [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
             break;
         }
-        case SCHomeSectionStartListening:
+        case SCHomeSectionTypeTodayPicks: {
             [[SCMusicPlayerManager sharedManager] playSongs:self.feed.listenSongs startIndex:indexPath.item];
             break;
-        case SCHomeSectionRecommended: {
-            SCPlaylistModel *pl = self.feed.recommendedPlaylists[indexPath.item];
-            [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
+        }
+        case SCHomeSectionTypeRadioPicks: {
+            SCArtistModel *ar = self.feed.topArtists[indexPath.item % self.feed.topArtists.count];
+            [self.navigationController pushViewController:[[SCArtistDetailViewController alloc] initWithArtist:ar] animated:YES];
             break;
         }
-        case SCHomeSectionTopArtists: {
+        case SCHomeSectionTypeFavoriteAlbums: {
+            SCAlbumModel *al = self.feed.latestAlbums[indexPath.item];
+            [self.navigationController pushViewController:[[SCAlbumDetailViewController alloc] initWithAlbum:al] animated:YES];
+            break;
+        }
+        case SCHomeSectionTypeFavoriteArtists: {
             SCArtistModel *ar = self.feed.topArtists[indexPath.item];
             [self.navigationController pushViewController:[[SCArtistDetailViewController alloc] initWithArtist:ar] animated:YES];
             break;
         }
-        case SCHomeSectionNewAlbums: {
-            SCAlbumModel *alb = self.feed.latestAlbums[indexPath.item];
-            [self.navigationController pushViewController:[[SCAlbumDetailViewController alloc] initWithAlbum:alb] animated:YES];
-            break;
-        }
-        case SCHomeSectionTopLists: {
-            SCPlaylistModel *pl = self.feed.topLists[indexPath.item];
+        case SCHomeSectionTypeCuratedPlaylists: {
+            SCPlaylistModel *pl = self.feed.recommendedPlaylists[indexPath.item];
             [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
             break;
         }
-        default: break;
+        case SCHomeSectionTypeFollowingReleases: {
+            NSArray<SCSongModel *> *list = [self currentReleaseSongs];
+            [[SCMusicPlayerManager sharedManager] playSongs:list startIndex:indexPath.item];
+            break;
+        }
     }
 }
 

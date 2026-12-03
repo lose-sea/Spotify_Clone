@@ -30,6 +30,9 @@ FOUNDATION_EXPORT const CGFloat SCChipHeight;            // 32pt 顶部筛选 Ch
 /// 根据 0xRRGGBB 十六进制数值生成 UIColor
 + (UIColor *)colorWithHex:(uint32_t)hex alpha:(CGFloat)alpha;
 
+/// 提取封面图的暗调主色（用于 MiniPlayer、完整播放器与歌单详情动态渐变背景，保证白字高对比度）
++ (UIColor *)dominantDarkTintFromImage:(nullable UIImage *)image fallback:(UIColor *)fallback;
+
 #pragma mark - Spotify 原生深色色板
 
 + (UIColor *)backgroundColor;         // #121212 主背景

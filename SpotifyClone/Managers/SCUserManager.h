@@ -26,6 +26,21 @@ FOUNDATION_EXPORT NSString *const SCGuestUserId;
 /// 启动时恢复上次登录会话（异步查询 WCDB 后回调）
 - (void)restoreSessionWithCompletion:(void (^)(BOOL loggedIn))completion;
 
+/// 格式校验：用户名（3-20 位英文字母、数字或下划线）与选填邮箱
++ (BOOL)isValidUsername:(NSString *)username;
++ (BOOL)isValidEmail:(NSString *)email;
+
+/// 用户名 + 密码 + 选填邮箱注册并自动登录（存 WCDB）
+- (void)registerWithUsername:(NSString *)username
+                    password:(NSString *)password
+                       email:(nullable NSString *)email
+                  completion:(void (^)(SCUserModel * _Nullable user, NSString * _Nullable errorMessage))completion;
+
+/// 用户名 + 密码本地登录（兼容历史邮箱账号）
+- (void)loginWithUsername:(NSString *)username
+                 password:(NSString *)password
+               completion:(void (^)(SCUserModel * _Nullable user, NSString * _Nullable errorMessage))completion;
+
 /// 注册邮箱账号并自动登录
 - (void)registerWithEmail:(NSString *)email
                  password:(NSString *)password

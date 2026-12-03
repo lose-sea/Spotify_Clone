@@ -146,7 +146,15 @@
     }
 
     NSURL *url = [SCURLHelper imageURLWithString:song.coverURL size:160];
-    [self.coverView sd_setImageWithURL:url placeholderImage:[UIImage systemImageNamed:@"music.note"]];
+    __weak typeof(self) weakSelf = self;
+    [self.coverView sd_setImageWithURL:url
+                      placeholderImage:[UIImage systemImageNamed:@"music.note"]
+                             completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
+        UIColor *tint = [SCTheme dominantDarkTintFromImage:image fallback:[SCTheme colorWithHex:0x2B2422 alpha:0.98]];
+        [UIView animateWithDuration:0.25 animations:^{
+            weakSelf.backgroundColor = [tint colorWithAlphaComponent:0.97];
+        }];
+    }];
 
     BOOL liked = [[SCLibraryManager sharedManager] isSongLiked:song.songId];
     NSString *likeIcon = liked ? @"checkmark.circle.fill" : @"plus.circle";

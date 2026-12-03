@@ -8,6 +8,7 @@
 #import "../Home/SCHomeViewController.h"
 #import "../Search/SCSearchViewController.h"
 #import "../Library/SCLibraryViewController.h"
+#import "../Detail/SCPlaylistDetailViewController.h"
 #import "../Player/SCFullPlayerViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Views/Player/SCMiniPlayerView.h"
@@ -65,6 +66,7 @@
     libraryVC.onAvatarTap = openDrawer;
 
     SCPremiumPlaceholderViewController *premiumVC = [[SCPremiumPlaceholderViewController alloc] init];
+    premiumVC.onAvatarTap = openDrawer;
     UIViewController *createDummyVC = [[UIViewController alloc] init];
 
     self.viewControllers = @[
@@ -131,7 +133,12 @@
     SCCreateSheetView *sheet = [[SCCreateSheetView alloc] init];
     __weak typeof(self) weakSelf = self;
     sheet.onCreatePlaylistTap = ^{
-        [SCSongActionHelper presentCreatePlaylistAlertFromViewController:weakSelf completion:nil];
+        [SCSongActionHelper presentCreatePlaylistAlertFromViewController:weakSelf completion:^(SCPlaylistModel * _Nullable created) {
+            if (created) {
+                SCPlaylistDetailViewController *detail = [[SCPlaylistDetailViewController alloc] initWithPlaylist:created];
+                [weakSelf pushViewControllerInActiveTab:detail];
+            }
+        }];
     };
     [sheet showInView:self.view aboveBottomOffset:SCTabBarContentHeight];
     self.activeCreateSheet = sheet;

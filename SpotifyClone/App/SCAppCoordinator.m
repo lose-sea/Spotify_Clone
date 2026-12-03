@@ -65,38 +65,16 @@
     nav.navigationBarHidden = YES;
 
     __weak typeof(self) weakSelf = self;
-    __weak UINavigationController *weakNav = nav;
 
-    void (^pushEmailAuth)(SCEmailAuthMode) = ^(SCEmailAuthMode mode) {
-        SCEmailAuthViewController *authVC = [[SCEmailAuthViewController alloc] initWithMode:mode];
-        authVC.onAuthSubmit = ^(NSString *email, NSString *password, SCEmailAuthMode submitMode) {
-            if (submitMode == SCEmailAuthModeRegister) {
-                [[SCUserManager sharedManager] registerWithEmail:email password:password completion:^(SCUserModel * _Nullable user, NSString * _Nullable errorMessage) {
-                    if (errorMessage || !user) {
-                        [SCToast showMessage:errorMessage ?: @"注册失败"];
-                        return;
-                    }
-                    [[SCLibraryManager sharedManager] reloadForCurrentUser];
-                    [weakSelf showMainInterfaceAnimated:YES];
-                    [SCToast showMessage:[NSString stringWithFormat:@"注册成功，欢迎 %@", user.nickname]];
-                }];
-            } else {
-                [[SCUserManager sharedManager] loginWithEmail:email password:password completion:^(SCUserModel * _Nullable user, NSString * _Nullable errorMessage) {
-                    if (errorMessage || !user) {
-                        [SCToast showMessage:errorMessage ?: @"登录失败"];
-                        return;
-                    }
-                    [[SCLibraryManager sharedManager] reloadForCurrentUser];
-                    [weakSelf showMainInterfaceAnimated:YES];
-                    [SCToast showMessage:[NSString stringWithFormat:@"欢迎回来，%@", user.nickname]];
-                }];
-            }
-        };
-        [weakNav pushViewController:authVC animated:YES];
+    welcomeVC.onAuthSuccess = ^(SCUserModel *user, BOOL isRegister) {
+        [[SCLibraryManager sharedManager] reloadForCurrentUser];
+        [weakSelf showMainInterfaceAnimated:YES];
+        NSString *msg = isRegister
+            ? [NSString stringWithFormat:@"注册成功，欢迎 %@", user.nickname]
+            : [NSString stringWithFormat:@"欢迎回来，%@", user.nickname];
+        [SCToast showMessage:msg];
     };
 
-    welcomeVC.onEmailLoginTap = ^{ pushEmailAuth(SCEmailAuthModeLogin); };
-    welcomeVC.onRegisterTap = ^{ pushEmailAuth(SCEmailAuthModeRegister); };
     welcomeVC.onGuestContinueTap = ^{
         [[SCUserManager sharedManager] loginAsGuestWithCompletion:^(SCUserModel *user) {
             [[SCLibraryManager sharedManager] reloadForCurrentUser];
