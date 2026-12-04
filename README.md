@@ -44,6 +44,7 @@
 - **环境**：Xcode 16+（已于 Xcode 27.1 实测通过）、iOS 15.0+、CocoaPods 1.17+、Node.js 12+（已于 Node v24 实测）。
 
 ### 1. 启动本地网易云 API（独立终端）
+
 ```bash
 cd "/Users/lose_sea/Documents/github/音乐API/NeteaseCloudMusicApi"
 node app.js
@@ -51,6 +52,7 @@ node app.js
 ```
 
 ### 2. 配置 API 地址（模拟器 vs 真机）
+
 ```bash
 cp Config/Config.example.xcconfig Config/Secrets.xcconfig
 ```

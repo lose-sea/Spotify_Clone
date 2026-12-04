@@ -20,6 +20,8 @@
 
 @property (nonatomic, strong) SCMiniPlayerView *miniPlayerView;
 @property (nonatomic, weak, nullable) SCCreateSheetView *activeCreateSheet;
+@property (nonatomic, strong, nullable) UIView *createCloseOverlay;
+@property (nonatomic, strong, nullable) UIButton *createCloseButton;
 
 @end
 
@@ -140,8 +142,86 @@
             }
         }];
     };
-    [sheet showInView:self.view aboveBottomOffset:SCTabBarContentHeight];
+    sheet.onUnsupportedTap = ^(NSString *featureName) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"「%@」暂未支持", featureName]
+                                                                       message:@"当前本地演示版本仅支持创建个人歌单，社交协作功能暂未开放。"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
+        [weakSelf presentViewController:alert animated:YES completion:nil];
+    };
+    sheet.onDismiss = ^{
+        [weakSelf setCreateTabCloseButtonVisible:NO];
+    };
+
+    [sheet showInView:self.view aboveAnchorView:self.tabBar];
     self.activeCreateSheet = sheet;
+    [self setCreateTabCloseButtonVisible:YES];
+}
+
+/// 第 5 个「创建(+)」Tab 在弹出菜单时平滑切换为白底黑 × 圆形关闭按钮（1:1 复刻实机截图）
+- (void)setCreateTabCloseButtonVisible:(BOOL)visible {
+    if (visible) {
+        if (!self.createCloseOverlay) {
+            UIView *mask = [[UIView alloc] init];
+            mask.backgroundColor = [SCTheme colorWithHex:0x0C0C0C alpha:1.0];
+            mask.alpha = 0.0;
+            [self.view addSubview:mask];
+
+            UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+            closeBtn.backgroundColor = [SCTheme textPrimaryColor];
+            closeBtn.layer.cornerRadius = 22.0;
+            UIImageSymbolConfiguration *xCfg = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightMedium];
+            [closeBtn setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:xCfg] forState:UIControlStateNormal];
+            closeBtn.tintColor = [SCTheme pureBlackColor];
+            [closeBtn addTarget:self action:@selector(handleCloseCreateSheet) forControlEvents:UIControlEventTouchUpInside];
+            [mask addSubview:closeBtn];
+
+            [mask mas_makeConstraints:^(MASConstraintMaker *make) {
+                make.top.equalTo(self.tabBar.mas_top);
+                make.right.equalTo(self.tabBar.mas_right);
+                make.bottom.equalTo(self.tabBar.mas_bottom);
+                make.width.equalTo(self.tabBar.mas_width).multipliedBy(0.2);
+            }];
+            [closeBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+                make.centerX.equalTo(mask);
+                make.top.equalTo(mask).offset(3.0);
+                make.size.mas_equalTo(CGSizeMake(44.0, 44.0));
+            }];
+
+            self.createCloseOverlay = mask;
+            self.createCloseButton = closeBtn;
+            [self.view layoutIfNeeded];
+        }
+
+        [self.view bringSubviewToFront:self.createCloseOverlay];
+        self.createCloseOverlay.hidden = NO;
+        self.createCloseButton.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.65, 0.65),
+                                                                   CGAffineTransformMakeRotation(-M_PI_4));
+        [UIView animateWithDuration:0.24
+                              delay:0
+             usingSpringWithDamping:0.82
+              initialSpringVelocity:0.5
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            self.createCloseOverlay.alpha = 1.0;
+            self.createCloseButton.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    } else if (self.createCloseOverlay) {
+        [UIView animateWithDuration:0.18 animations:^{
+            self.createCloseOverlay.alpha = 0.0;
+            self.createCloseButton.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.65, 0.65),
+                                                                       CGAffineTransformMakeRotation(-M_PI_4));
+        } completion:^(BOOL finished) {
+            if (!self.activeCreateSheet) {
+                self.createCloseOverlay.hidden = YES;
+            }
+        }];
+    }
+}
+
+- (void)handleCloseCreateSheet {
+    [self.activeCreateSheet dismiss];
 }
 
 @end
