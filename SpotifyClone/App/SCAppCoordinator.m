@@ -100,11 +100,13 @@
         [weakContainer openDrawerAnimated:YES];
     };
 
+    // dispatch_block_t  无参无返回值的block
+    // perform  执行
     dispatch_block_t performLogout = ^{
         [[SCMusicPlayerManager sharedManager] pause];
         [[SCUserManager sharedManager] logout];
         [weakSelf showLoginFlowAnimated:YES];
-        [SCToast showMessage:@"已退出登录"];
+        [SCToast showMessage:@"已退出登录"];     // toast轻提示
     };
 
     drawerVC.onMenuAction = ^(SCDrawerMenuAction action) {

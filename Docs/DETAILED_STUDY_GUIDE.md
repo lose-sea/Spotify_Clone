@@ -101,6 +101,7 @@
 > **阶段目标**：完整追踪按下 `⌘R` 后，从 C 语言 `main` 函数一直到屏幕上出现登录页或主界面的全过程。
 
 #### 04. `SpotifyClone/main.m`
+
 - **做什么的**：整个 iOS 程序的 C 语言入口。
 - **重点看什么**：`@autoreleasepool` 和 `UIApplicationMain(argc, argv, nil, appDelegateClassName)`。
 - **涉及知识点**：iOS 启动流程、主线程 RunLoop 创建、`UIApplication` 单例与自动释放池。
@@ -118,6 +119,7 @@
 - **涉及知识点**：无 Storyboard 纯代码建窗、强引用持有 `SCAppCoordinator` 防止被提前释放、全局深色外观锁死。
 
 #### 07. `SpotifyClone/App/SCAppCoordinator.h` & `.m`
+
 - **做什么的**：全应用的**顶层路由协调器（Coordinator 模式）**，统一掌管“启动占位 → 登录流 ↔ 主界面（侧边抽屉 + 5 Tab 栏）”的根视图切换与退出登录。
 - **重点看什么**：
   - `initWithWindow:` 指定初始化器（`NS_DESIGNATED_INITIALIZER`）与禁用默认 `init`/`new`（`NS_UNAVAILABLE`）。
