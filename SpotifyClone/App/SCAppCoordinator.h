@@ -13,11 +13,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface SCAppCoordinator : NSObject
 
+// NS_UNAVAILABLE 是苹果系统头文件里提供的一个编译器宏（底层展开就是 __attribute__ (unavailable))），贴在方法声明后面，意思非常简单：“禁止调用这个方法，谁写就直接编译报错”。
 - (instancetype)init NS_UNAVAILABLE;
-+ (instancetype)new NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;  
 
 /// 指定初始化方法：注入由 SceneDelegate 创建的主窗口
-- (instancetype)initWithWindow:(UIWindow *)window NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithWindow:(UIWindow *)window NS_DESIGNATED_INITIALIZER;    // 指定初始化器宏
 
 /// 应用启动入口：根据当前登录态决定展示登录流或主界面
 - (void)start;

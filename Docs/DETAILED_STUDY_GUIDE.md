@@ -12,6 +12,7 @@
 像 `SCHomeViewController.m`（约 37 KB）和 `SCSearchViewController.m`（约 64 KB）同时串联了 CompositionalLayout、网络防抖、WCDB 搜索历史、播放器联动、自定义 Cell 和弹窗菜单。如果直接硬啃大文件，很容易被满屏的跨模块调用劝退。
 
 ### 2. 正确的“由底向上、先骨架后血肉”策略
+
 ```text
 第 1 阶段：工程配置（Podfile / xcconfig / Info.plist）       ← 搞懂项目怎么跑起来
 第 2 阶段：启动入口与总控路由（main → App/Scene → Coordinator）← 搞懂 App 打开后第一屏怎么来的
@@ -56,6 +57,7 @@
 - **铁律 2**：所有数据库读写与耗时解析都在后台队列执行，所有 UIKit 更新必须切回主线程（`dispatch_get_main_queue()`）。
 
 ### 4. 单个文件的“四步高效读法”
+
 1. **先读 `.h` 头文件**：只花 1 分钟看懂它的对外职责、公开属性、方法和发出的通知名（`FOUNDATION_EXPORT`）。
 2. **再看 `.m` 顶部 `@interface ()` 私有扩展**：看它持有哪些子对象、代理、弱引用和状态字段。
 3. **顺着入口方法往下追**：Manager 看 `+sharedManager` 和核心业务方法；Controller 看 `viewDidLoad` → UI 搭建 → 数据加载 → 交互事件；View 看 `initWithFrame:` → Masonry 约束 → `configureWith...`。
@@ -78,6 +80,7 @@
 - **涉及知识点**：CocoaPods 原理、`post_install` Ruby 脚本、静态 Framework vs 动态库、`.xcconfig` 配置文件继承。
 
 #### 02. `Config/Config.example.xcconfig`
+
 - **做什么的**：API 根地址（`SC_API_BASE_URL`）的环境配置模板，防止真实内网 IP 或密钥直接硬编码进源码或泄露到 Git。
 - **重点看什么**：`SC_API_BASE_URL = http:/$()/localhost:3000` 这种奇特写法的原因。
 - **涉及知识点**：Xcode Build Settings 与 `.xcconfig` 语法（`//` 会被当成注释截断，必须用空变量 `$()` 隔开）、模拟器 `localhost` 与真机局域网 IP 的区别。
@@ -103,11 +106,13 @@
 - **涉及知识点**：iOS 启动流程、主线程 RunLoop 创建、`UIApplication` 单例与自动释放池。
 
 #### 05. `SpotifyClone/AppDelegate.h` & `.m`
+
 - **做什么的**：进程级生命周期代理，负责为新连接的前台窗口提供 `UISceneConfiguration`。
 - **重点看什么**：`application:didFinishLaunchingWithOptions:` 和 `application:configurationForConnectingSceneSession:options:`。
 - **涉及知识点**：iOS 13+ 后 `AppDelegate`（管进程）与 `SceneDelegate`（管窗口/UI）的职责拆分。
 
 #### 06. `SpotifyClone/SceneDelegate.h` & `.m`
+
 - **做什么的**：纯代码创建主窗口 `UIWindow` 的入口。
 - **重点看什么**：`scene:willConnectToSession:options:` 中手动 `[[UIWindow alloc] initWithWindowScene:]`、强制深色模式 `overrideUserInterfaceStyle = UIUserInterfaceStyleDark`，并把 `window` 交给 `SCAppCoordinator`。
 - **涉及知识点**：无 Storyboard 纯代码建窗、强引用持有 `SCAppCoordinator` 防止被提前释放、全局深色外观锁死。
