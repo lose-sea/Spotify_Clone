@@ -7,8 +7,8 @@
 #import "SCTheme.h"
 #import <Masonry/Masonry.h>
 
-static const NSInteger kSCToastViewTag = 98765;
-static const NSTimeInterval kSCToastDuration = 2.0;
+static const NSInteger kSCToastViewTag = 98765;     // 给弹窗添加唯一标签,防止重叠
+static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消失
 
 @implementation SCToast
 
@@ -17,16 +17,22 @@ static const NSTimeInterval kSCToastDuration = 2.0;
         return;
     }
 
+    
+    // 主线程安全保障
     dispatch_block_t task = ^{
+        
+        // 找到用户当前正在看的窗口
         UIWindow *keyWindow = [self activeKeyWindow];
         if (keyWindow) {
             [self presentMessage:message inView:keyWindow];
         }
     };
 
+    // 如果当前已经在主线程, 立即执行
     if ([NSThread isMainThread]) {
         task();
     } else {
+        // 不在主线程,切回主线程调用,杜绝子线程修改 UI
         dispatch_async(dispatch_get_main_queue(), task);
     }
 }
@@ -51,17 +57,26 @@ static const NSTimeInterval kSCToastDuration = 2.0;
 
 /// 适配 iOS 15+ 多 Scene 架构查找当前前景激活的 UIWindow，避免已废弃的 keyWindow 属性
 + (nullable UIWindow *)activeKeyWindow {
+    
+    // 遍历 App 当前连接的所有场景
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        // 过滤掉不是前台激活态或者不是 UIWindowScene 的场景
         if (scene.activationState != UISceneActivationStateForegroundActive ||
             ![scene isKindOfClass:[UIWindowScene class]]) {
             continue;
         }
+        
+        // 强转为 UIWindowScene 后,遍历 windows 数组
         UIWindowScene *windowScene = (UIWindowScene *)scene;
         for (UIWindow *window in windowScene.windows) {
+            // isKeyWindow 是UIWindow的只读属性, 判断当前窗口是不是正在接收键盘等事件的 Key Window
             if (window.isKeyWindow) {
                 return window;
             }
         }
+        
+        
+        // 判断当前 windowScene 里是否至少有一个窗口,直接作为兜底返回 
         if (windowScene.windows.firstObject) {
             return windowScene.windows.firstObject;
         }

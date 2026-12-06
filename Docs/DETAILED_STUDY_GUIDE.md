@@ -150,6 +150,7 @@
 - **涉及知识点**：`NSURLComponents` / 字符串处理、移动端图片按需裁剪优化（避免把 2000×2000 原图解码塞进 56×56 的缩略图导致 OOM）。
 
 #### 10. `SpotifyClone/Utils/SCToast.h` & `.m`
+
 - **做什么的**：全局轻量悬浮提示条（深色胶囊样式）。
 - **重点看什么**：如何在任意子线程安全调用（内部自动判主线程并 `dispatch_async(dispatch_get_main_queue(), ...)`）、如何通过 `UIApplication.sharedApplication.connectedScenes` 找到当前活跃的 `keyWindow`。
 - **涉及知识点**：iOS 15+ 获取 KeyWindow 的正确姿势（替代已废弃的 `UIApplication.sharedApplication.keyWindow`）、UIView 渐显渐隐动画、主线程安全封装。
