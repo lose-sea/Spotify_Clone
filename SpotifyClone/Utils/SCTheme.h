@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark - 布局间距与常用尺寸常量（extern 声明，定义在 SCTheme.m）
 
+// FOUNDATION_EXPORT 是苹果 Foundation 框架提供的宏，写在 .h 里用来对外公开声明一个全局常量
+
 FOUNDATION_EXPORT const CGFloat SCMarginHorizontal;      // 16pt 页边距
 FOUNDATION_EXPORT const CGFloat SCSectionSpacing;        // 24pt 分区间距
 FOUNDATION_EXPORT const CGFloat SCCardSpacing;           // 12pt 卡片列距/行距

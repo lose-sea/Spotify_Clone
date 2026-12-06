@@ -31,7 +31,8 @@ const CGFloat SCChipHeight          = 32.0;
     }
     uint8_t rgba[4] = {0, 0, 0, 0};
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(rgba, 1, 1, 8, 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGBitmapInfo bitmapInfo = (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
+    CGContextRef ctx = CGBitmapContextCreate(rgba, 1, 1, 8, 4, cs, bitmapInfo);
     CGColorSpaceRelease(cs);
     if (!ctx) return fallback;
 

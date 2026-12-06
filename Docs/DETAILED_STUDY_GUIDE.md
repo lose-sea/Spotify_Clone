@@ -155,6 +155,7 @@
 - **涉及知识点**：iOS 15+ 获取 KeyWindow 的正确姿势（替代已废弃的 `UIApplication.sharedApplication.keyWindow`）、UIView 渐显渐隐动画、主线程安全封装。
 
 #### 11. `SpotifyClone/Utils/SCPasswordHasher.h` & `.m`
+
 - **做什么的**：本地账号密码安全工具，彻底杜绝数据库明文存密码。
 - **重点看什么**：`generateRandomSalt`（32 位十六进制随机盐）、`hashPassword:withSalt:`（`CC_SHA256` 计算摘要）、`verifyPassword:salt:expectedHash:`。
 - **涉及知识点**：`<CommonCrypto/CommonDigest.h>`、加盐哈希（Salted SHA-256）防彩虹表原理、`SecRandomCopyBytes` 加密级随机数。
@@ -167,7 +168,7 @@
 #### 12. `SpotifyClone/Models/SCUserModel.h` & `.m`
 - **做什么的**：本地用户模型（兼容正式账号与固定 `guest` 游客账号）。
 - **重点看什么**：字段设计（`userId`、`email`、`nickname`、`passwordHash`、`salt`、`isGuest`）及 `-avatarInitial` 头像首字母提取。
-- **涉及知识点**：值对象建模、本地鉴权数据结构。
+- **涉及知识点**：值对象建模、本地鉴权数据结构。  
 
 #### 13. `SpotifyClone/Models/SCSongModel.h` & `.m`
 - **做什么的**：全项目流转频率最高的歌曲模型。

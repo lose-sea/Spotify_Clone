@@ -103,23 +103,24 @@
     
     // dispatch_block_t  无参无返回值的block
     // perform  执行
+    // 退出登录的 Block
     dispatch_block_t performLogout = ^{
-        [[SCMusicPlayerManager sharedManager] pause];
-        [[SCUserManager sharedManager] logout];
-        [weakSelf showLoginFlowAnimated:YES];
+        [[SCMusicPlayerManager sharedManager] pause];   // 暂停音乐
+        [[SCUserManager sharedManager] logout];     // 清理登录状态
+        [weakSelf showLoginFlowAnimated:YES];       // 切换为登录页
         [SCToast showMessage:@"已退出登录"];     // toast轻提示
     };
 
     drawerVC.onMenuAction = ^(SCDrawerMenuAction action) {
-        [weakContainer closeDrawerAnimated:YES];
+        [weakContainer closeDrawerAnimated:YES];        // 无论点击哪一项,都先收起抽屉
         switch (action) {
-            case SCDrawerMenuActionProfile:
+            case SCDrawerMenuActionProfile:     // 个人资料
                 [weakTab pushViewControllerInActiveTab:[[SCProfileViewController alloc] init]];
                 break;
-            case SCDrawerMenuActionRecentPlays:
+            case SCDrawerMenuActionRecentPlays:     // 最近播放
                 [weakTab pushViewControllerInActiveTab:[[SCRecentPlayViewController alloc] init]];
                 break;
-            case SCDrawerMenuActionDownloads:
+            case SCDrawerMenuActionDownloads:           // 下载内容
                 [weakTab pushViewControllerInActiveTab:[[SCDownloadViewController alloc] init]];
                 break;
             case SCDrawerMenuActionSettings: {
