@@ -100,6 +100,7 @@
         [weakContainer openDrawerAnimated:YES];
     };
 
+    
     // dispatch_block_t  无参无返回值的block
     // perform  执行
     dispatch_block_t performLogout = ^{
