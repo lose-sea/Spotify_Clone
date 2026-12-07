@@ -214,6 +214,7 @@
 - **涉及知识点**：二分查找算法在实际 UI 刷新（每秒 4 次进度回调）中的性能价值。
 
 #### 20. `SpotifyClone/Models/SCLyricParser.h` & `.m`
+
 - **做什么的**：标准 LRC 歌词解析器。
 - **重点看什么**：`+parseWithSongId:lrcText:translatedLrcText:` 如何用正则解析 `[mm:ss.SS]` / `[mm:ss.SSS]`、处理同一行带多个时间戳（如副歌复用）、按时间升序排序，以及把双语翻译歌词按时间戳合并。
 - **涉及知识点**：`NSRegularExpression` 正则捕获组、字符串拆分、数组自定义排序（`sortedArrayUsingComparator:`）。
