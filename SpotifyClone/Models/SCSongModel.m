@@ -9,15 +9,20 @@
 @implementation SCSongModel
 
 
+// YYModel 协议方法:
+// +modelCustomPropertyMapper
+// -modelCustomTransformFromDictionary: 
+
 // 解决“后端 JSON 键名和 OC 属性名不一致”的问题
 + (NSDictionary<NSString *, id> *)modelCustomPropertyMapper {
     return @{
-        @"songId": @"id",
-        @"durationMs": @[@"dt", @"duration"]
+        @"songId": @"id",   // 将JSON数据中的id映射到Model的songId
+        @"durationMs": @[@"dt", @"duration"]    // 多 key 备选,按照顺序取第一个有值的key
     };
 }
 
 // YYModel 完成自动映射之后,会自动回调这个方法
+// 作用: 在常规自动赋值之后, 进行二次加工或者数据合法性校验,
 - (BOOL)modelCustomTransformFromDictionary:(NSDictionary *)dic {
     if (self.songId.length == 0 && dic[@"id"]) {
         self.songId = [NSString stringWithFormat:@"%@", dic[@"id"]];
@@ -27,6 +32,7 @@
     NSDictionary *nestedSong = [dic[@"song"] isKindOfClass:[NSDictionary class]] ? dic[@"song"] : nil;
     if (nestedSong) {
         if (self.durationMs <= 0 && [nestedSong[@"duration"] respondsToSelector:@selector(integerValue)]) {
+            // 取出歌曲的持续时间
             self.durationMs = [nestedSong[@"duration"] integerValue];
         }
         if ([nestedSong[@"fee"] respondsToSelector:@selector(integerValue)]) {
@@ -36,12 +42,15 @@
 
     // 2) 解析歌手列表（兼容 ar 与 artists）
     NSArray *artists = dic[@"ar"];
+    
     if (![artists isKindOfClass:[NSArray class]]) {
         artists = dic[@"artists"];
     }
+    
     if (![artists isKindOfClass:[NSArray class]] && nestedSong) {
         artists = nestedSong[@"artists"];
     }
+    
     if ([artists isKindOfClass:[NSArray class]] && artists.count > 0) {
         NSMutableArray<NSString *> *names = [NSMutableArray array];
         for (NSDictionary *ar in artists) {
@@ -67,6 +76,7 @@
     if (!album && nestedSong && [nestedSong[@"album"] isKindOfClass:[NSDictionary class]]) {
         album = nestedSong[@"album"];
     }
+    
     if (album) {
         if (album[@"id"]) {
             self.albumId = [NSString stringWithFormat:@"%@", album[@"id"]];
@@ -78,6 +88,7 @@
             self.coverURL = [SCURLHelper httpsURLStringFromString:album[@"picUrl"]];
         }
     }
+    
     if (self.coverURL.length == 0 && [dic[@"picUrl"] isKindOfClass:[NSString class]]) {
         self.coverURL = [SCURLHelper httpsURLStringFromString:dic[@"picUrl"]];
     }

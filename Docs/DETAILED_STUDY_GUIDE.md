@@ -177,7 +177,7 @@
 - **重点看什么**：
   - `<YYModel>` 协议方法：`+modelCustomPropertyMapper` 和 `-modelCustomTransformFromDictionary:`（重点看它怎么同时兼容 `/cloudsearch`、`/song/detail`、`/playlist/track/all` 和 `/personalized/newsong` 四种字段名不统一的 JSON 结构！）。
   - 区分**持久化元数据**与**运行时瞬态字段**（`playURL`、`isTrial`、`trialEndSeconds` 绝不入库，因为网易云播放链约 20 分钟过期）。
-- **涉及知识点**：`YYModel` 自定义字段映射与二次数据清洗、时效性字段防脏缓存设计。
+- **涉及知识点**：`YYModel` 自定义字段映射与二次数据清洗、时效性字段防脏缓存设计。  
 
 #### 14. `SpotifyClone/Models/SCAlbumModel.h` & `.m`
 - **做什么的**：专辑模型。
@@ -190,6 +190,7 @@
 - **涉及知识点**：`YYModel` 字段兜底与容错。
 
 #### 16. `SpotifyClone/Models/SCPlaylistModel.h` & `.m`
+
 - **做什么的**：歌单模型，同时承载**网易云在线歌单**和**用户本地自建歌单**。
 - **重点看什么**：`isUserCreated` 与 `userId` 如何区分在线歌单和本地自建歌单。
 - **涉及知识点**：单一模型复用设计（在线数据与本地自建数据统一驱动同一个详情页）。
