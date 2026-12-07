@@ -13,9 +13,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *artistId;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *avatarURL;
-@property (nonatomic, copy) NSString *briefDesc;
+@property (nonatomic, copy) NSString *briefDesc;    // 歌手简介
 @property (nonatomic, assign) NSInteger musicCount;
-@property (nonatomic, assign) NSInteger albumCount;
+@property (nonatomic, assign) NSInteger albumCount; // 专辑数量
 
 @end
 

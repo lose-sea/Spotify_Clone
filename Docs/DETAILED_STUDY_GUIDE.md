@@ -180,6 +180,7 @@
 - **涉及知识点**：`YYModel` 自定义字段映射与二次数据清洗、时效性字段防脏缓存设计。  
 
 #### 14. `SpotifyClone/Models/SCAlbumModel.h` & `.m`
+
 - **做什么的**：专辑模型。
 - **重点看什么**：YYModel 如何兼容不同接口里 `picUrl`/`blurPicUrl`、`artist.name`/`artists[0].name` 等嵌套结构。
 - **涉及知识点**：`YYModel` 键路径映射（KeyPath Mapping）。

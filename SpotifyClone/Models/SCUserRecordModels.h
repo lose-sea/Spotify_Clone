@@ -9,11 +9,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// 给收藏的目标类型编号
 typedef NS_ENUM(NSInteger, SCFavoriteTargetType) {
-    SCFavoriteTargetSong = 0,
-    SCFavoriteTargetPlaylist = 1,
-    SCFavoriteTargetAlbum = 2,
-    SCFavoriteTargetArtist = 3
+    SCFavoriteTargetSong = 0,       // 歌曲
+    SCFavoriteTargetPlaylist = 1,       // 歌单
+    SCFavoriteTargetAlbum = 2,      // 专辑
+    SCFavoriteTargetArtist = 3      // 艺人
 };
 
 @interface SCFavoriteRecord : NSObject
