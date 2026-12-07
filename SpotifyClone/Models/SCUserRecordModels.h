@@ -17,9 +17,12 @@ typedef NS_ENUM(NSInteger, SCFavoriteTargetType) {
     SCFavoriteTargetArtist = 3      // 艺人
 };
 
+
+// 收藏记录表
 @interface SCFavoriteRecord : NSObject
+// 复合主键
 @property (nonatomic, copy) NSString *recordKey;       // "<userId>_<type>_<targetId>"
-@property (nonatomic, copy) NSString *userId;
+@property (nonatomic, copy) NSString *userId;       //
 @property (nonatomic, assign) SCFavoriteTargetType targetType;
 @property (nonatomic, copy) NSString *targetId;
 @property (nonatomic, copy) NSString *title;
@@ -28,6 +31,8 @@ typedef NS_ENUM(NSInteger, SCFavoriteTargetType) {
 @property (nonatomic, assign) NSTimeInterval createdAt;
 @end
 
+
+// 歌单-歌曲关联表
 @interface SCPlaylistSongRecord : NSObject
 @property (nonatomic, copy) NSString *recordKey;       // "<playlistId>_<songId>"
 @property (nonatomic, copy) NSString *playlistId;
@@ -35,6 +40,8 @@ typedef NS_ENUM(NSInteger, SCFavoriteTargetType) {
 @property (nonatomic, assign) NSTimeInterval addedAt;
 @end
 
+
+// 播放历史表
 @interface SCPlayHistoryRecord : NSObject
 @property (nonatomic, copy) NSString *recordKey;       // "<userId>_<songId>"
 @property (nonatomic, copy) NSString *userId;
@@ -42,6 +49,8 @@ typedef NS_ENUM(NSInteger, SCFavoriteTargetType) {
 @property (nonatomic, assign) NSTimeInterval playedAt;
 @end
 
+
+// 搜索历史表
 @interface SCSearchHistoryRecord : NSObject
 @property (nonatomic, copy) NSString *recordKey;       // "<userId>_<keyword>"
 @property (nonatomic, copy) NSString *userId;

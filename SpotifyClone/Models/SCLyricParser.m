@@ -31,18 +31,23 @@
     return model;
 }
 
+
+
 + (NSArray<SCLyricLine *> *)parseRawLrc:(nullable NSString *)rawText {
     if (rawText.length == 0) {
         return @[];
     }
 
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]"
-                                                                           options:0
-                                                                             error:nil];
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]"       // 正则表达式
+                                                                           options:0        // 匹配选项,0表示默认选项
+                                                                             error:nil];    // 错误输出指针
     NSMutableArray<SCLyricLine *> *parsed = [NSMutableArray array];
+    // [NSCharacterSet newlineCharacterSet] 获取系统内置的换行字符集
+    // componentsSeparatedByCharactersInSet NSString的分割方式,只要遇到字符集合里的任意一个换行字符就切一刀,切出来的每一句都按顺序装进 NSArray<NSString *> 返回
     NSArray<NSString *> *rows = [rawText componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
 
     for (NSString *row in rows) {
+        // 把匹配到的所有的时间标签都放进 matches
         NSArray<NSTextCheckingResult *> *matches = [regex matchesInString:row options:0 range:NSMakeRange(0, row.length)];
         if (matches.count == 0) {
             continue;

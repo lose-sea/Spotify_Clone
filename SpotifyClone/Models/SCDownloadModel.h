@@ -10,12 +10,13 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, SCDownloadStatus) {
-    SCDownloadStatusPending = 0,
-    SCDownloadStatusDownloading = 1,
-    SCDownloadStatusPaused = 2,
-    SCDownloadStatusCompleted = 3,
-    SCDownloadStatusFailed = 4
+    SCDownloadStatusPending = 0,     // 排队等待
+    SCDownloadStatusDownloading = 1, // 下载中
+    SCDownloadStatusPaused = 2,      // 已暂停（保留断点续传数据）
+    SCDownloadStatusCompleted = 3,   // 下载完成（可离线秒播）
+    SCDownloadStatusFailed = 4       // 下载失败（支持点击重试）
 };
+
 
 @interface SCDownloadModel : NSObject
 
@@ -25,11 +26,11 @@ typedef NS_ENUM(NSInteger, SCDownloadStatus) {
 @property (nonatomic, copy) NSString *songName;
 @property (nonatomic, copy) NSString *artistName;
 @property (nonatomic, copy) NSString *coverURL;
-@property (nonatomic, copy) NSString *relativePath;    // 如 "Downloads/<songId>.mp3"
-@property (nonatomic, assign) SCDownloadStatus status;
-@property (nonatomic, assign) double progress;
-@property (nonatomic, assign) long long fileSize;
-@property (nonatomic, assign) NSTimeInterval updatedAt;
+@property (nonatomic, copy) NSString *relativePath;    // 本地相对路径, 如 "Downloads/<songId>.mp3"
+@property (nonatomic, assign) SCDownloadStatus status;     // 下载状态
+@property (nonatomic, assign) double progress;      // 下载进度
+@property (nonatomic, assign) long long fileSize;   // 文件字节数
+@property (nonatomic, assign) NSTimeInterval updatedAt; // 更新时间戳
 
 @end
 

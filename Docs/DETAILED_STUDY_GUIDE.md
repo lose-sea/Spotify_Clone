@@ -202,11 +202,13 @@
 - **涉及知识点**：关系型数据库多对多拆表设计、复合主键（Composite Key）去重技巧、`NS_ENUM` 枚举定义。
 
 #### 18. `SpotifyClone/Models/SCDownloadModel.h` & `.m`
-- **做什么的**：离线下载任务与记录模型。
+
+- **做什么的**：离线下载任务与记录模型。     
 - **重点看什么**：`SCDownloadStatus` 5 态状态机（Pending / Downloading / Paused / Completed / Failed）以及 `relativePath`（**只存相对路径 `"Downloads/<songId>.mp3"`，绝不存沙盒绝对路径！**）。
 - **涉及知识点**：iOS 沙盒机制（每次重新编译安装或升级 App，沙盒容器 UUID 都会变，存绝对路径会导致重装后全部找不到文件）。
 
 #### 19. `SpotifyClone/Models/SCLyricModel.h` & `.m`
+
 - **做什么的**：单行歌词（`SCLyricLine`）与整首歌词模型（`SCLyricModel`）。
 - **重点看什么**：`-lineIndexForTime:` 方法——如何在已排序的时间戳数组中用**二分查找**在 $O(\log n)$ 时间内定位当前播放行。
 - **涉及知识点**：二分查找算法在实际 UI 刷新（每秒 4 次进度回调）中的性能价值。
@@ -219,14 +221,17 @@
 ---
 
 ### 第 5 阶段：网络与业务接口服务层 Services（21 ~ 24）
+
 > **阶段目标**：看懂项目如何优雅封装 AFNetworking，解决并发请求、301 匿名兜底、搜索防抖取消旧请求和统一错误处理。
 
 #### 21. `SpotifyClone/Services/SCAPIConstants.h` & `.m`
+
 - **做什么的**：集中声明 20+ 个网易云接口路径常量，并从 `Info.plist` 动态读取 `SCAPIBaseURL`。
 - **重点看什么**：`+baseURLString` 读取 `[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SCAPIBaseURL"]` 的兜底逻辑。
 - **涉及知识点**：`NSBundle` 读取 Info.plist、常量集中管理。
 
 #### 22. `SpotifyClone/Services/SCNetworkManager.h` & `.m`
+
 - **做什么的**：基于 `AFNetworking 4.0.1` 的统一网络底盘（单例）。
 - **重点看什么**：
   - `AFHTTPSessionManager` 配置（`baseURL`、12 秒超时、`acceptableContentTypes` 扩展）。
