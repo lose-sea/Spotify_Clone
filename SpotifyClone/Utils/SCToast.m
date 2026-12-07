@@ -76,7 +76,7 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
         }
         
         
-        // 判断当前 windowScene 里是否至少有一个窗口,直接作为兜底返回 
+        // 判断当前 windowScene 里是否至少有一个窗口,直接作为兜底返回
         if (windowScene.windows.firstObject) {
             return windowScene.windows.firstObject;
         }
@@ -90,7 +90,7 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
     [existingToast removeFromSuperview];
 
     UIView *toastView = [[UIView alloc] init];
-    toastView.tag = kSCToastViewTag;
+    toastView.tag = kSCToastViewTag;        // 添加 tag 方便查找
     toastView.backgroundColor = [SCTheme textPrimaryColor];
     toastView.layer.cornerRadius = SCCornerRadiusMedium;
     toastView.layer.shadowColor = [SCTheme pureBlackColor].CGColor;
@@ -129,8 +129,11 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
 
     // 延迟淡出并从父视图移除（弱引用 toastView 防止已被新提示替换后重复操作）
     __weak UIView *weakToast = toastView;
+    
+    // x从现在开始往后推 kSCToastDuration 秒
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kSCToastDuration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIView *strongToast = weakToast;
+        // 在等待期间被销毁或者从父视图移除,直接移除
         if (!strongToast || !strongToast.superview) {
             return;
         }

@@ -167,6 +167,7 @@
 > **阶段目标**：搞懂后端 JSON 如何通过 `YYModel` 映射成 Objective-C 对象，以及为什么有些字段“故意不入库”。
 
 #### 12. `SpotifyClone/Models/SCUserModel.h` & `.m`
+
 - **做什么的**：本地用户模型（兼容正式账号与固定 `guest` 游客账号）。
 - **重点看什么**：字段设计（`userId`、`email`、`nickname`、`passwordHash`、`salt`、`isGuest`）及 `-avatarInitial` 头像首字母提取。
 - **涉及知识点**：值对象建模、本地鉴权数据结构。  

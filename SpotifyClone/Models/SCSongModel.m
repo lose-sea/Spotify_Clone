@@ -8,6 +8,8 @@
 
 @implementation SCSongModel
 
+
+// 解决“后端 JSON 键名和 OC 属性名不一致”的问题
 + (NSDictionary<NSString *, id> *)modelCustomPropertyMapper {
     return @{
         @"songId": @"id",
@@ -15,6 +17,7 @@
     };
 }
 
+// YYModel 完成自动映射之后,会自动回调这个方法
 - (BOOL)modelCustomTransformFromDictionary:(NSDictionary *)dic {
     if (self.songId.length == 0 && dic[@"id"]) {
         self.songId = [NSString stringWithFormat:@"%@", dic[@"id"]];

@@ -12,7 +12,7 @@
 #import "../Models/SCUserModel.h"
 
 NS_ASSUME_NONNULL_BEGIN
-
+// FOUNDATION_EXPORT 是苹果 Foundation 框架里定义的一个宏，用来在 .h 头文件中声明全局常量或全局变量
 FOUNDATION_EXPORT NSNotificationName const SCUserDidChangeNotification;
 FOUNDATION_EXPORT NSString *const SCGuestUserId;
 
