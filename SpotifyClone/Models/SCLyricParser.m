@@ -53,6 +53,8 @@
             continue;
         }
         NSTextCheckingResult *lastMatch = matches.lastObject;
+        // range.location  最后一个时间标签开始的下标
+        // + lastMatch.length  副歌词开始的下标
         NSUInteger textStart = lastMatch.range.location + lastMatch.range.length;
         NSString *lyricText = textStart < row.length ? [[row substringFromIndex:textStart] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] : @"";
         if (lyricText.length == 0) {
