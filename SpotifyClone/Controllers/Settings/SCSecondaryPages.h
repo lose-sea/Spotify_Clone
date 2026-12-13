@@ -18,6 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface SCProfileViewController : UIViewController
+@property (nonatomic, copy, nullable) dispatch_block_t onOpenSettingsTap;
 @end
 
 NS_ASSUME_NONNULL_END

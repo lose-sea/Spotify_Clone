@@ -116,9 +116,16 @@
     drawerVC.onMenuAction = ^(SCDrawerMenuAction action) {
         [weakContainer closeDrawerAnimated:YES];        // 无论点击哪一项,都先收起抽屉
         switch (action) {
-            case SCDrawerMenuActionProfile:     // 个人资料
-                [weakTab pushViewControllerInActiveTab:[[SCProfileViewController alloc] init]];
+            case SCDrawerMenuActionProfile: {   // 个人资料
+                SCProfileViewController *profileVC = [[SCProfileViewController alloc] init];
+                profileVC.onOpenSettingsTap = ^{
+                    SCSettingsViewController *settingsVC = [[SCSettingsViewController alloc] init];
+                    settingsVC.onLogoutTap = performLogout;
+                    [weakTab pushViewControllerInActiveTab:settingsVC];
+                };
+                [weakTab pushViewControllerInActiveTab:profileVC];
                 break;
+            }
             case SCDrawerMenuActionRecentPlays:     // 最近播放
                 [weakTab pushViewControllerInActiveTab:[[SCRecentPlayViewController alloc] init]];
                 break;
