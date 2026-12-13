@@ -73,6 +73,7 @@
 > **阶段目标**：搞懂第三方库是怎么引入的、为什么必须打开 `.xcworkspace`、本机 API 地址怎么注入到代码里，以及为什么支持后台播放音频。
 
 #### 01. `Podfile`
+
 - **做什么的**：CocoaPods 依赖管理与构建脚本配置，固定了项目用到的 5 个核心第三方库（`AFNetworking 4.0.1`、`SDWebImage 5.21.7`、`YYModel 1.0.4`、`Masonry 1.1.0`、`WCDB.objc 2.1.16`）。
 - **重点看什么**：
   - `use_frameworks! :linkage => :static`（静态库链接方式）。

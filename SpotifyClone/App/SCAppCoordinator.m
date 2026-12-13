@@ -40,6 +40,7 @@
 }
 
 - (void)start {
+//    打开 WCDB 数据库文件并确保所需的表结构创建/升级完成
     [[SCDatabaseManager sharedManager] setupDatabase];
 
     // 先展示暗色占位防闪烁，随后异步恢复 WCDB 本地登录会话
@@ -67,6 +68,7 @@
     __weak typeof(self) weakSelf = self;
 
     welcomeVC.onAuthSuccess = ^(SCUserModel *user, BOOL isRegister) {
+        // 刷新当前用户的本地数据/曲库
         [[SCLibraryManager sharedManager] reloadForCurrentUser];
         [weakSelf showMainInterfaceAnimated:YES];
         NSString *msg = isRegister
@@ -86,6 +88,7 @@
     [self switchRootViewController:nav animated:animated];
 }
 
+
 - (void)showMainInterfaceAnimated:(BOOL)animated {
     SCMainTabBarController *tabVC = [[SCMainTabBarController alloc] init];
     SCSideDrawerViewController *drawerVC = [[SCSideDrawerViewController alloc] init];
@@ -102,7 +105,6 @@
 
     
     // dispatch_block_t  无参无返回值的block
-    // perform  执行
     // 退出登录的 Block
     dispatch_block_t performLogout = ^{
         [[SCMusicPlayerManager sharedManager] pause];   // 暂停音乐
