@@ -20,7 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *creatorName;
 @property (nonatomic, assign) long long playCount;
 @property (nonatomic, assign) NSInteger trackCount;
-@property (nonatomic, assign) BOOL isUserCreated;
+@property (nonatomic, assign) BOOL isUserCreated;       // 是否是本地自建的歌单
 @property (nonatomic, assign) NSTimeInterval updatedAt;
 
 @end
