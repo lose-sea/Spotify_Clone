@@ -31,7 +31,6 @@
     UIImageView *_coverView;
     UILabel *_titleLabel;
     UILabel *_metaLabel;
-    UIImageView *_arrowView;
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
@@ -39,6 +38,7 @@
     if (self) {
         self.backgroundColor = [UIColor clearColor];
         self.selectionStyle = UITableViewCellSelectionStyleNone;
+        self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 
         _coverView = [[UIImageView alloc] init];
         _coverView.contentMode = UIViewContentModeScaleAspectFill;
@@ -54,27 +54,18 @@
         _metaLabel.font = [SCTheme subheadlineFont];
         _metaLabel.textColor = [SCTheme textSecondaryColor];
 
-        UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:13.0 weight:UIImageSymbolWeightSemibold];
-        _arrowView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg]];
-        _arrowView.tintColor = [SCTheme textMutedColor];
-
         [self.contentView addSubview:_coverView];
         [self.contentView addSubview:_titleLabel];
         [self.contentView addSubview:_metaLabel];
-        [self.contentView addSubview:_arrowView];
 
         [_coverView mas_makeConstraints:^(MASConstraintMaker *make) {
             make.left.equalTo(self.contentView).offset(SCMarginHorizontal);
             make.centerY.equalTo(self.contentView);
             make.size.mas_equalTo(CGSizeMake(56.0, 56.0));
         }];
-        [_arrowView mas_makeConstraints:^(MASConstraintMaker *make) {
-            make.right.equalTo(self.contentView).offset(-SCMarginHorizontal);
-            make.centerY.equalTo(self.contentView);
-        }];
         [_titleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
             make.left.equalTo(_coverView.mas_right).offset(12.0);
-            make.right.equalTo(_arrowView.mas_left).offset(-10.0);
+            make.right.equalTo(self.contentView).offset(-12.0);
             make.bottom.equalTo(self.contentView.mas_centerY).offset(-1.0);
         }];
         [_metaLabel mas_makeConstraints:^(MASConstraintMaker *make) {
