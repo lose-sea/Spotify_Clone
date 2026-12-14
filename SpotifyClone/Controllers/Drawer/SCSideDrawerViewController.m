@@ -70,14 +70,16 @@
         make.left.equalTo(bottomBar).offset(16.0);
         make.right.equalTo(bottomBar).offset(-16.0);
         make.height.mas_equalTo(46.0);
-        make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideBottom).offset(-12.0);
+        make.bottom.equalTo(bottomBar.mas_safeAreaLayoutGuideBottom).offset(-12.0);
     }];
 
     UIScrollView *scroll = [[UIScrollView alloc] init];
     scroll.showsVerticalScrollIndicator = NO;
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:scroll];
     [scroll mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.left.right.equalTo(self.view);
+        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop);
+        make.left.right.equalTo(self.view);
         make.bottom.equalTo(bottomBar.mas_top);
     }];
 
@@ -96,7 +98,7 @@
     [content addSubview:accountCard];
 
     [accountCard mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(content.mas_safeAreaLayoutGuideTop).offset(10.0);
+        make.top.equalTo(content).offset(10.0);
         make.left.equalTo(content).offset(14.0);
         make.right.equalTo(content).offset(-14.0);
     }];
