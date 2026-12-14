@@ -165,6 +165,7 @@
 ---
 
 ### 第 4 阶段：数据模型层 Models（12 ~ 20）
+
 > **阶段目标**：搞懂后端 JSON 如何通过 `YYModel` 映射成 Objective-C 对象，以及为什么有些字段“故意不入库”。
 
 #### 12. `SpotifyClone/Models/SCUserModel.h` & `.m`
@@ -174,6 +175,7 @@
 - **涉及知识点**：值对象建模、本地鉴权数据结构。  
 
 #### 13. `SpotifyClone/Models/SCSongModel.h` & `.m`
+
 - **做什么的**：全项目流转频率最高的歌曲模型。
 - **重点看什么**：
   - `<YYModel>` 协议方法：`+modelCustomPropertyMapper` 和 `-modelCustomTransformFromDictionary:`（重点看它怎么同时兼容 `/cloudsearch`、`/song/detail`、`/playlist/track/all` 和 `/personalized/newsong` 四种字段名不统一的 JSON 结构！）。

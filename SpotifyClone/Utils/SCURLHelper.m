@@ -7,6 +7,7 @@
 
 @implementation SCURLHelper
 
+// 将 http:// 改为 https://
 // 网易云接口经常返回 http:// 开头的链接，苹果 iOS 默认会拦截不安全的 http 请求，必须改成 https://
 + (nullable NSString *)httpsURLStringFromString:(nullable NSString *)urlString {
     if (urlString.length == 0) {
@@ -50,6 +51,7 @@
     NSInteger secs = total % 60;
     return [NSString stringWithFormat:@"%ld:%02ld", (long)mins, (long)secs];
 }
+
 
 // 将超长的播放量缩写成  万 / 亿
 + (NSString *)formatPlayCount:(long long)playCount {

@@ -121,8 +121,10 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
         make.left.greaterThanOrEqualTo(containerView.mas_safeAreaLayoutGuideLeft).offset(24.0);
         make.right.lessThanOrEqualTo(containerView.mas_safeAreaLayoutGuideRight).offset(-24.0);
     }];
-
-    toastView.transform = CGAffineTransformMakeTranslation(0, 10.0);
+//    transform（形变属性）：可以在不修改 Masonry 约束的前提下，对视图做视觉上的平移、缩放或旋转
+    // CGAffineTransformMakeTranslation(0, 10.0)：
+//    Translation = 平移；两个参数分别是 (x 轴偏移, y 轴偏移)。
+    toastView.transform = CGAffineTransformMakeTranslation(0, 10.0); 
     [UIView animateWithDuration:0.22 animations:^{
         toastView.alpha = 1.0;
         toastView.transform = CGAffineTransformIdentity;
