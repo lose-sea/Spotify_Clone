@@ -13,6 +13,9 @@
 @implementation SCHomeFeedPayload
 @end
 
+@implementation SCHomeMoreSection
+@end
+
 @implementation SCMusicService
 
 + (void)fetchHomeFeedWithCompletion:(void (^)(SCHomeFeedPayload * _Nullable, NSError * _Nullable))completion {
@@ -86,6 +89,181 @@
             if (completion) completion(nil, firstError);
         } else {
             if (completion) completion(payload, nil);
+        }
+    });
+}
+
++ (void)fetchHomeMoreSectionsForPage:(NSInteger)page
+                         filterIndex:(NSInteger)filterIndex
+                          completion:(void (^)(NSArray<SCHomeMoreSection *> * _Nullable, BOOL, NSError * _Nullable))completion {
+    NSInteger maxPage = 0;
+    NSInteger slotCount = 0;
+    if (filterIndex == 0) {
+        maxPage = 6;
+        slotCount = 3;
+    } else if (filterIndex == 1) {
+        maxPage = 4;
+        slotCount = 2;
+    }
+
+    if (maxPage == 0 || page < 1 || page > maxPage) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(@[], NO, nil);
+        });
+        return;
+    }
+
+    dispatch_group_t group = dispatch_group_create();
+    NSMutableArray *slots = [NSMutableArray arrayWithCapacity:slotCount];
+    for (NSInteger i = 0; i < slotCount; i++) {
+        [slots addObject:[NSNull null]];
+    }
+    __block NSError *firstError = nil;
+    void (^recordError)(NSError *) = ^(NSError *error) {
+        if (!error) return;
+        @synchronized (group) {
+            if (!firstError) firstError = error;
+        }
+    };
+
+    void (^loadPlaylistCat)(NSInteger, NSString *, NSString *) = ^(NSInteger idx, NSString *title, NSString *cat) {
+        dispatch_group_enter(group);
+        NSDictionary *params = @{@"cat": cat, @"order": @"hot", @"limit": @10};
+        [[SCNetworkManager sharedManager] GET:SCAPIPathTopPlaylist parameters:params success:^(NSDictionary *res) {
+            NSArray<SCPlaylistModel *> *lists = [NSArray yy_modelArrayWithClass:[SCPlaylistModel class] json:res[@"playlists"]] ?: @[];
+            if (lists.count > 0) {
+                SCHomeMoreSection *sec = [[SCHomeMoreSection alloc] init];
+                sec.title = title;
+                sec.style = SCHomeMoreSectionStylePlaylist;
+                sec.items = lists;
+                @synchronized (slots) { slots[idx] = sec; }
+            }
+            dispatch_group_leave(group);
+        } failure:^(NSError *error) {
+            recordError(error);
+            dispatch_group_leave(group);
+        }];
+    };
+
+    void (^loadArtists)(NSInteger, NSString *, NSInteger) = ^(NSInteger idx, NSString *title, NSInteger offset) {
+        dispatch_group_enter(group);
+        NSDictionary *params = @{@"limit": @10, @"offset": @(offset)};
+        [[SCNetworkManager sharedManager] GET:SCAPIPathTopArtists parameters:params success:^(NSDictionary *res) {
+            NSArray<SCArtistModel *> *artists = [NSArray yy_modelArrayWithClass:[SCArtistModel class] json:res[@"artists"]] ?: @[];
+            if (artists.count > 0) {
+                SCHomeMoreSection *sec = [[SCHomeMoreSection alloc] init];
+                sec.title = title;
+                sec.style = SCHomeMoreSectionStyleArtist;
+                sec.items = artists;
+                @synchronized (slots) { slots[idx] = sec; }
+            }
+            dispatch_group_leave(group);
+        } failure:^(NSError *error) {
+            recordError(error);
+            dispatch_group_leave(group);
+        }];
+    };
+
+    void (^loadAlbums)(NSInteger, NSString *, NSString *) = ^(NSInteger idx, NSString *title, NSString *area) {
+        dispatch_group_enter(group);
+        NSDictionary *params = @{@"area": area ?: @"ALL", @"limit": @10};
+        [[SCNetworkManager sharedManager] GET:SCAPIPathTopAlbum parameters:params success:^(NSDictionary *res) {
+            NSArray *raw = ([res[@"weekData"] isKindOfClass:[NSArray class]] && [res[@"weekData"] count] > 0)
+                ? res[@"weekData"]
+                : res[@"monthData"];
+            NSArray<SCAlbumModel *> *albums = [NSArray yy_modelArrayWithClass:[SCAlbumModel class] json:raw] ?: @[];
+            if (albums.count > 10) {
+                albums = [albums subarrayWithRange:NSMakeRange(0, 10)];
+            }
+            if (albums.count > 0) {
+                SCHomeMoreSection *sec = [[SCHomeMoreSection alloc] init];
+                sec.title = title;
+                sec.style = SCHomeMoreSectionStyleAlbum;
+                sec.items = albums;
+                @synchronized (slots) { slots[idx] = sec; }
+            }
+            dispatch_group_leave(group);
+        } failure:^(NSError *error) {
+            recordError(error);
+            dispatch_group_leave(group);
+        }];
+    };
+
+    void (^loadToplists)(NSInteger, NSString *) = ^(NSInteger idx, NSString *title) {
+        dispatch_group_enter(group);
+        [[SCNetworkManager sharedManager] GET:SCAPIPathToplist parameters:nil success:^(NSDictionary *res) {
+            NSArray<SCPlaylistModel *> *lists = [NSArray yy_modelArrayWithClass:[SCPlaylistModel class] json:res[@"list"]] ?: @[];
+            if (lists.count > 10) {
+                lists = [lists subarrayWithRange:NSMakeRange(0, 10)];
+            }
+            if (lists.count > 0) {
+                SCHomeMoreSection *sec = [[SCHomeMoreSection alloc] init];
+                sec.title = title;
+                sec.style = SCHomeMoreSectionStylePlaylist;
+                sec.items = lists;
+                @synchronized (slots) { slots[idx] = sec; }
+            }
+            dispatch_group_leave(group);
+        } failure:^(NSError *error) {
+            recordError(error);
+            dispatch_group_leave(group);
+        }];
+    };
+
+    if (filterIndex == 0) {
+        if (page == 1) {
+            loadPlaylistCat(0, @"华语金曲精选", @"华语");
+            loadPlaylistCat(1, @"流行风向标", @"流行");
+            loadToplists(2, @"官方热门榜单");
+        } else if (page == 2) {
+            loadPlaylistCat(0, @"摇滚与现场能量", @"摇滚");
+            loadPlaylistCat(1, @"民谣与温柔时刻", @"民谣");
+            loadArtists(2, @"更多实力艺人", 10);
+        } else if (page == 3) {
+            loadPlaylistCat(0, @"电子节拍空间", @"电子");
+            loadPlaylistCat(1, @"轻音乐与专注", @"轻音乐");
+            loadAlbums(2, @"华语新碟速递", @"ZH");
+        } else if (page == 4) {
+            loadPlaylistCat(0, @"欧美流行精选", @"欧美");
+            loadPlaylistCat(1, @"影视原声与配乐", @"影视原声");
+            loadPlaylistCat(2, @"独立与另类声浪", @"另类/独立");
+        } else if (page == 5) {
+            loadPlaylistCat(0, @"ACG 与二次元", @"ACG");
+            loadPlaylistCat(1, @"说唱与街头节拍", @"说唱");
+            loadArtists(2, @"人气歌手榜", 20);
+        } else {
+            loadPlaylistCat(0, @"治愈系歌单", @"治愈");
+            loadPlaylistCat(1, @"夜晚与微醺", @"夜晚");
+            loadPlaylistCat(2, @"运动与燃脂", @"运动");
+        }
+    } else {
+        if (page == 1) {
+            loadPlaylistCat(0, @"民谣与木吉他", @"民谣");
+            loadPlaylistCat(1, @"电子节拍空间", @"电子");
+        } else if (page == 2) {
+            loadPlaylistCat(0, @"说唱与节奏律动", @"说唱");
+            loadAlbums(1, @"欧美新碟速递", @"EA");
+        } else if (page == 3) {
+            loadPlaylistCat(0, @"古典与器乐演奏", @"古典");
+            loadArtists(1, @"人气音乐人", 16);
+        } else {
+            loadPlaylistCat(0, @"轻音乐与放松", @"轻音乐");
+            loadPlaylistCat(1, @"古风国韵精选", @"古风");
+        }
+    }
+
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        NSMutableArray<SCHomeMoreSection *> *result = [NSMutableArray array];
+        for (id obj in slots) {
+            if ([obj isKindOfClass:[SCHomeMoreSection class]]) {
+                [result addObject:(SCHomeMoreSection *)obj];
+            }
+        }
+        BOOL hasMore = (page < maxPage);
+        if (result.count == 0 && firstError) {
+            if (completion) completion(nil, hasMore, firstError);
+        } else {
+            if (completion) completion(result, hasMore, nil);
         }
     });
 }

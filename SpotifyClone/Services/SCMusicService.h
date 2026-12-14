@@ -23,10 +23,29 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSArray<SCPlaylistModel *> *topLists;
 @end
 
+typedef NS_ENUM(NSInteger, SCHomeMoreSectionStyle) {
+    SCHomeMoreSectionStylePlaylist = 0, // 横向方形歌单卡片（SCHomeTagMediaCardCell）
+    SCHomeMoreSectionStyleAlbum,        // 横向方形专辑卡片（SCHomeTagMediaCardCell，带专辑/EP标签）
+    SCHomeMoreSectionStyleArtist        // 横向正圆艺人卡片（SCHomeArtistCircleCell）
+};
+
+@interface SCHomeMoreSection : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, assign) SCHomeMoreSectionStyle style;
+@property (nonatomic, copy) NSArray *items;
+@end
+
 @interface SCMusicService : NSObject
 
 /// 并发拉取首页全部真实推荐模块（歌单、新歌、热门歌手、新碟、排行榜）
 + (void)fetchHomeFeedWithCompletion:(void (^)(SCHomeFeedPayload * _Nullable payload, NSError * _Nullable error))completion;
+
+/// 首页上拉分页加载更多分区（filterIndex: 0=全部[最多6页], 1=音乐[最多4页]）
++ (void)fetchHomeMoreSectionsForPage:(NSInteger)page
+                         filterIndex:(NSInteger)filterIndex
+                          completion:(void (^)(NSArray<SCHomeMoreSection *> * _Nullable sections,
+                                               BOOL hasMore,
+                                               NSError * _Nullable error))completion;
 
 /// 实时拉取单曲播放地址（/song/url/v1），解析试听区间并自动升级 HTTPS
 + (void)fetchPlayableURLForSongId:(NSString *)songId

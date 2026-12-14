@@ -9,6 +9,7 @@
 
 NSNotificationName const SCUserDidChangeNotification = @"SCUserDidChangeNotification";
 NSString *const SCGuestUserId = @"guest";
+NSString *const SCDemoUserId = @"u_demo_spotify";
 static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentUserId";
 
 @interface SCUserManager ()
@@ -209,6 +210,34 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
         [[SCDatabaseManager sharedManager] saveUser:guest completion:^(BOOL ok) {
             [weakSelf activateUser:guest];
             if (completion) completion(guest);
+        }];
+    }];
+}
+
+- (void)loginAsDemoAccountWithCompletion:(void (^)(SCUserModel * _Nullable, NSString * _Nullable))completion {
+    __weak typeof(self) weakSelf = self;
+    [[SCDatabaseManager sharedManager] fetchUserById:SCDemoUserId completion:^(SCUserModel * _Nullable existing) {
+        if (existing) {
+            [weakSelf activateUser:existing];
+            if (completion) completion(existing, nil);
+            return;
+        }
+        SCUserModel *demo = [[SCUserModel alloc] init];
+        demo.userId = SCDemoUserId;
+        demo.email = @"demo@spotify.local";
+        demo.nickname = @"Spotify 体验官";
+        demo.salt = [SCPasswordHasher generateRandomSalt];
+        demo.passwordHash = [SCPasswordHasher hashPassword:@"Spotify123" withSalt:demo.salt];
+        demo.isGuest = NO;
+        demo.createdAt = [[NSDate date] timeIntervalSince1970];
+
+        [[SCDatabaseManager sharedManager] saveUser:demo completion:^(BOOL ok) {
+            if (!ok) {
+                if (completion) completion(nil, @"演示账号初始化失败，请重试");
+                return;
+            }
+            [weakSelf activateUser:demo];
+            if (completion) completion(demo, nil);
         }];
     }];
 }

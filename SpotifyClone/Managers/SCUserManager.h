@@ -15,6 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 // FOUNDATION_EXPORT 是苹果 Foundation 框架里定义的一个宏，用来在 .h 头文件中声明全局常量或全局变量
 FOUNDATION_EXPORT NSNotificationName const SCUserDidChangeNotification;
 FOUNDATION_EXPORT NSString *const SCGuestUserId;
+FOUNDATION_EXPORT NSString *const SCDemoUserId;
 
 @interface SCUserManager : NSObject
 
@@ -53,6 +54,9 @@ FOUNDATION_EXPORT NSString *const SCGuestUserId;
 
 /// 以固定游客身份进入（保留并恢复历史游客数据）
 - (void)loginAsGuestWithCompletion:(void (^)(SCUserModel *user))completion;
+
+/// 一键登录本地演示账号（首次自动写入 WCDB，后续直接复用并保留其收藏/歌单/历史数据）
+- (void)loginAsDemoAccountWithCompletion:(void (^)(SCUserModel * _Nullable user, NSString * _Nullable errorMessage))completion;
 
 /// 修改当前用户昵称并写回 WCDB
 - (void)updateNickname:(NSString *)nickname completion:(nullable void (^)(BOOL ok))completion;

@@ -24,6 +24,61 @@
 #import "../../Views/Home/SCHomeCells.h"
 #import <Masonry/Masonry.h>
 
+static NSString *const SCHomeGlobalFooterKind = @"SCHomeGlobalFooter";
+
+@interface SCHomeLoadMoreFooterView : UICollectionReusableView
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, strong) UILabel *statusLabel;
+- (void)configureLoading:(BOOL)loading hasMore:(BOOL)hasMore visible:(BOOL)visible;
+@end
+
+@implementation SCHomeLoadMoreFooterView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        _spinner.color = [SCTheme brandGreenColor];
+        _spinner.hidesWhenStopped = YES;
+
+        _statusLabel = [[UILabel alloc] init];
+        _statusLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+        _statusLabel.textColor = [SCTheme textSecondaryColor];
+
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_spinner, _statusLabel]];
+        stack.axis = UILayoutConstraintAxisHorizontal;
+        stack.alignment = UIStackViewAlignmentCenter;
+        stack.spacing = 8.0;
+        [self addSubview:stack];
+        [stack mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.center.equalTo(self);
+            make.left.greaterThanOrEqualTo(self).offset(16.0);
+            make.right.lessThanOrEqualTo(self).offset(-16.0);
+        }];
+    }
+    return self;
+}
+
+- (void)configureLoading:(BOOL)loading hasMore:(BOOL)hasMore visible:(BOOL)visible {
+    self.hidden = !visible;
+    if (!visible) {
+        [self.spinner stopAnimating];
+        return;
+    }
+    if (loading) {
+        [self.spinner startAnimating];
+        self.statusLabel.text = @"正在为你发现更多音乐...";
+    } else if (hasMore) {
+        [self.spinner stopAnimating];
+        self.statusLabel.text = @"继续下滑，探索更多精选歌单";
+    } else {
+        [self.spinner stopAnimating];
+        self.statusLabel.text = @"— 已为你呈现全部精选内容 —";
+    }
+}
+
+@end
+
 typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     SCHomeSectionTypeShortcutGrid = 0,
     SCHomeSectionTypeTodayPicks,
@@ -59,6 +114,14 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 
 @property (nonatomic, strong, nullable) SCHomeFeedPayload *feed;
 @property (nonatomic, copy) NSArray<NSNumber *> *activeSections;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSArray<SCHomeMoreSection *> *> *extraSectionsByFilter;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *nextPageByFilter;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *hasMoreByFilter;
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *loadingMoreFilters;
+@property (nonatomic, copy) NSArray<SCHomeMoreSection *> *visibleExtraSections;
+@property (nonatomic, assign) NSUInteger feedRequestToken;
+@property (nonatomic, assign) CFAbsoluteTime lastLoadMoreErrorTime;
+@property (nonatomic, weak, nullable) SCHomeLoadMoreFooterView *footerView;
 
 // 「关注中」优先展示 WCDB 已关注艺人的热门单曲，无关注时回退最新推荐新歌
 @property (nonatomic, copy) NSArray<SCFavoriteRecord *> *followedArtists;
@@ -75,6 +138,11 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     self.view.backgroundColor = [SCTheme backgroundColor];
     self.selectedFilterIndex = 0;
     self.activeSections = @[];
+    self.extraSectionsByFilter = [NSMutableDictionary dictionary];
+    self.nextPageByFilter = [NSMutableDictionary dictionary];
+    self.hasMoreByFilter = [NSMutableDictionary dictionary];
+    self.loadingMoreFilters = [NSMutableSet set];
+    self.visibleExtraSections = @[];
     self.followedArtists = @[];
     self.followedArtistSongs = @[];
 
@@ -254,6 +322,9 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     [_collectionView registerClass:[SCSectionHeaderView class]
         forSupplementaryViewOfKind:UICollectionElementKindSectionHeader
                withReuseIdentifier:@"Header"];
+    [_collectionView registerClass:[SCHomeLoadMoreFooterView class]
+        forSupplementaryViewOfKind:SCHomeGlobalFooterKind
+               withReuseIdentifier:@"GlobalFooter"];
 
     _refreshControl = [[UIRefreshControl alloc] init];
     _refreshControl.tintColor = [SCTheme brandGreenColor];
@@ -309,26 +380,48 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 }
 
 - (UICollectionViewCompositionalLayout *)buildCompositionalLayout {
+    UICollectionViewCompositionalLayoutConfiguration *config = [[UICollectionViewCompositionalLayoutConfiguration alloc] init];
+    NSCollectionLayoutSize *footerSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
+                                                                        heightDimension:[NSCollectionLayoutDimension absoluteDimension:56.0]];
+    NSCollectionLayoutBoundarySupplementaryItem *footer = [NSCollectionLayoutBoundarySupplementaryItem boundarySupplementaryItemWithLayoutSize:footerSize
+                                                                                                                                  elementKind:SCHomeGlobalFooterKind
+                                                                                                                                    alignment:NSRectAlignmentBottom];
+    config.boundarySupplementaryItems = @[footer];
+
     __weak typeof(self) weakSelf = self;
     return [[UICollectionViewCompositionalLayout alloc] initWithSectionProvider:^NSCollectionLayoutSection * _Nullable(NSInteger sectionIndex, id<NSCollectionLayoutEnvironment> env) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || sectionIndex >= (NSInteger)strongSelf.activeSections.count) return nil;
-        SCHomeSectionType type = (SCHomeSectionType)[strongSelf.activeSections[sectionIndex] integerValue];
-        switch (type) {
-            case SCHomeSectionTypeShortcutGrid:
-                return [strongSelf shortcutGridSectionLayout];
-            case SCHomeSectionTypeTodayPicks:
-            case SCHomeSectionTypeRadioPicks:
-            case SCHomeSectionTypeCuratedPlaylists:
-                return [strongSelf horizontalCardSectionWithWidth:152.0 height:206.0];
-            case SCHomeSectionTypeFavoriteAlbums:
-                return [strongSelf horizontalCardSectionWithWidth:152.0 height:222.0];
-            case SCHomeSectionTypeFavoriteArtists:
-                return [strongSelf horizontalCardSectionWithWidth:146.0 height:186.0];
-            case SCHomeSectionTypeFollowingReleases:
-                return [strongSelf releaseCardListSectionLayout];
+        if (!strongSelf || sectionIndex < 0) return nil;
+        NSInteger baseCount = (NSInteger)strongSelf.activeSections.count;
+        if (sectionIndex < baseCount) {
+            SCHomeSectionType type = (SCHomeSectionType)[strongSelf.activeSections[sectionIndex] integerValue];
+            switch (type) {
+                case SCHomeSectionTypeShortcutGrid:
+                    return [strongSelf shortcutGridSectionLayout];
+                case SCHomeSectionTypeTodayPicks:
+                case SCHomeSectionTypeRadioPicks:
+                case SCHomeSectionTypeCuratedPlaylists:
+                    return [strongSelf horizontalCardSectionWithWidth:152.0 height:206.0];
+                case SCHomeSectionTypeFavoriteAlbums:
+                    return [strongSelf horizontalCardSectionWithWidth:152.0 height:222.0];
+                case SCHomeSectionTypeFavoriteArtists:
+                    return [strongSelf horizontalCardSectionWithWidth:146.0 height:186.0];
+                case SCHomeSectionTypeFollowingReleases:
+                    return [strongSelf releaseCardListSectionLayout];
+            }
         }
-    }];
+        NSInteger extraIndex = sectionIndex - baseCount;
+        if (extraIndex >= (NSInteger)strongSelf.visibleExtraSections.count) return nil;
+        SCHomeMoreSection *extra = strongSelf.visibleExtraSections[extraIndex];
+        switch (extra.style) {
+            case SCHomeMoreSectionStylePlaylist:
+                return [strongSelf horizontalCardSectionWithWidth:152.0 height:206.0];
+            case SCHomeMoreSectionStyleAlbum:
+                return [strongSelf horizontalCardSectionWithWidth:152.0 height:222.0];
+            case SCHomeMoreSectionStyleArtist:
+                return [strongSelf horizontalCardSectionWithWidth:146.0 height:186.0];
+        }
+    } configuration:config];
 }
 
 - (NSCollectionLayoutSection *)shortcutGridSectionLayout {
@@ -407,20 +500,29 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 - (void)fetchHomeData {
     if (!self.feed) [self.loadingView startAnimating];
     self.stateOverlayView.hidden = YES;
+    self.feedRequestToken += 1;
+    NSUInteger token = self.feedRequestToken;
 
     __weak typeof(self) weakSelf = self;
     [SCMusicService fetchHomeFeedWithCompletion:^(SCHomeFeedPayload * _Nullable payload, NSError * _Nullable error) {
-        [weakSelf.loadingView stopAnimating];
-        [weakSelf.refreshControl endRefreshing];
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.feedRequestToken != token) return;
+        [strongSelf.loadingView stopAnimating];
+        [strongSelf.refreshControl endRefreshing];
 
         if (error || !payload) {
-            weakSelf.stateTitleLabel.text = error.localizedDescription ?: @"无法加载首页推荐，请确认本机网易云 API 已启动";
-            weakSelf.retryButton.hidden = NO;
-            weakSelf.stateOverlayView.hidden = NO;
+            strongSelf.stateTitleLabel.text = error.localizedDescription ?: @"无法加载首页推荐，请确认本机网易云 API 已启动";
+            strongSelf.retryButton.hidden = NO;
+            strongSelf.stateOverlayView.hidden = NO;
             return;
         }
-        weakSelf.feed = payload;
-        [weakSelf rebuildSections];
+        [strongSelf.extraSectionsByFilter removeAllObjects];
+        [strongSelf.nextPageByFilter removeAllObjects];
+        [strongSelf.hasMoreByFilter removeAllObjects];
+        [strongSelf.loadingMoreFilters removeAllObjects];
+        strongSelf.lastLoadMoreErrorTime = 0;
+        strongSelf.feed = payload;
+        [strongSelf rebuildSections];
     }];
     [self loadFollowedArtistsAndSongs];
 }
@@ -503,8 +605,90 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     }
 
     self.activeSections = secs;
+    if (self.selectedFilterIndex == 2) {
+        self.visibleExtraSections = @[];
+    } else {
+        self.visibleExtraSections = self.extraSectionsByFilter[@(self.selectedFilterIndex)] ?: @[];
+    }
     self.stateOverlayView.hidden = (secs.count > 0 || self.feed != nil);
     [self.collectionView reloadData];
+    [self updateFooterState];
+}
+
+- (void)loadMoreSections {
+    NSInteger filterIndex = self.selectedFilterIndex;
+    if (filterIndex == 2 || self.activeSections.count == 0) return;
+
+    NSNumber *key = @(filterIndex);
+    BOOL hasMore = self.hasMoreByFilter[key] ? self.hasMoreByFilter[key].boolValue : YES;
+    if ([self.loadingMoreFilters containsObject:key] || !hasMore) return;
+
+    NSInteger requestingPage = self.nextPageByFilter[key] ? self.nextPageByFilter[key].integerValue : 1;
+    NSUInteger token = self.feedRequestToken;
+    [self.loadingMoreFilters addObject:key];
+    [self updateFooterState];
+
+    __weak typeof(self) weakSelf = self;
+    [SCMusicService fetchHomeMoreSectionsForPage:requestingPage
+                                     filterIndex:filterIndex
+                                      completion:^(NSArray<SCHomeMoreSection *> * _Nullable newSections, BOOL moreAvailable, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.feedRequestToken != token) return;
+        [strongSelf.loadingMoreFilters removeObject:key];
+
+        if (error) {
+            strongSelf.lastLoadMoreErrorTime = CFAbsoluteTimeGetCurrent();
+            if (strongSelf.selectedFilterIndex == filterIndex) {
+                [strongSelf updateFooterState];
+                [SCToast showMessage:error.localizedDescription ?: @"加载更多推荐失败"];
+            }
+            return;
+        }
+
+        strongSelf.lastLoadMoreErrorTime = 0;
+        strongSelf.nextPageByFilter[key] = @(requestingPage + 1);
+        strongSelf.hasMoreByFilter[key] = @(moreAvailable);
+
+        if (newSections.count > 0) {
+            NSMutableArray<SCHomeMoreSection *> *merged = [NSMutableArray arrayWithArray:strongSelf.extraSectionsByFilter[key] ?: @[]];
+            [merged addObjectsFromArray:newSections];
+            strongSelf.extraSectionsByFilter[key] = [merged copy];
+
+            if (strongSelf.selectedFilterIndex == filterIndex) {
+                NSInteger baseCount = (NSInteger)strongSelf.activeSections.count;
+                NSInteger oldTotal = baseCount + (NSInteger)strongSelf.visibleExtraSections.count;
+                strongSelf.visibleExtraSections = [merged copy];
+                NSInteger newTotal = baseCount + (NSInteger)strongSelf.visibleExtraSections.count;
+
+                if (strongSelf.collectionView.numberOfSections == oldTotal &&
+                    newTotal == oldTotal + (NSInteger)newSections.count) {
+                    NSIndexSet *added = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(oldTotal, newSections.count)];
+                    [UIView performWithoutAnimation:^{
+                        [strongSelf.collectionView performBatchUpdates:^{
+                            [strongSelf.collectionView insertSections:added];
+                        } completion:nil];
+                    }];
+                } else {
+                    [strongSelf.collectionView reloadData];
+                }
+            }
+        }
+
+        if (strongSelf.selectedFilterIndex == filterIndex) {
+            [strongSelf updateFooterState];
+        }
+    }];
+}
+
+- (void)updateFooterState {
+    if (self.selectedFilterIndex == 2 || self.activeSections.count == 0) {
+        [self.footerView configureLoading:NO hasMore:NO visible:NO];
+        return;
+    }
+    NSNumber *key = @(self.selectedFilterIndex);
+    BOOL hasMore = self.hasMoreByFilter[key] ? self.hasMoreByFilter[key].boolValue : YES;
+    BOOL loading = [self.loadingMoreFilters containsObject:key];
+    [self.footerView configureLoading:loading hasMore:hasMore visible:YES];
 }
 
 #pragma mark - 顶部交互事件
@@ -545,10 +729,15 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 #pragma mark - UICollectionViewDataSource
 
 - (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)collectionView {
-    return (NSInteger)self.activeSections.count;
+    return (NSInteger)(self.activeSections.count + self.visibleExtraSections.count);
 }
 
 - (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
+    NSInteger baseCount = (NSInteger)self.activeSections.count;
+    if (section >= baseCount) {
+        SCHomeMoreSection *extra = self.visibleExtraSections[section - baseCount];
+        return (NSInteger)extra.items.count;
+    }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[section] integerValue];
     switch (type) {
         case SCHomeSectionTypeShortcutGrid:      return MIN((NSInteger)self.feed.quickPlaylists.count, 6);
@@ -562,6 +751,34 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 }
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    NSInteger baseCount = (NSInteger)self.activeSections.count;
+    if (indexPath.section >= baseCount) {
+        SCHomeMoreSection *extra = self.visibleExtraSections[indexPath.section - baseCount];
+        switch (extra.style) {
+            case SCHomeMoreSectionStylePlaylist: {
+                SCHomeTagMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"TagMediaCell" forIndexPath:indexPath];
+                SCPlaylistModel *pl = extra.items[indexPath.item];
+                NSString *sub = pl.trackCount > 0
+                    ? [NSString stringWithFormat:@"歌单・%ld 首歌曲", (long)pl.trackCount]
+                    : [NSString stringWithFormat:@"歌单・播放 %@", [SCURLHelper formatPlayCount:pl.playCount]];
+                [cell configureWithTitle:pl.name subtitle:sub tagText:nil imageURL:pl.coverURL];
+                return cell;
+            }
+            case SCHomeMoreSectionStyleAlbum: {
+                SCHomeTagMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"TagMediaCell" forIndexPath:indexPath];
+                SCAlbumModel *al = extra.items[indexPath.item];
+                NSString *tag = (al.songCount > 0 && al.songCount <= 5) ? @"EP" : @"专辑";
+                [cell configureWithTitle:al.name subtitle:al.artistName tagText:tag imageURL:al.coverURL];
+                return cell;
+            }
+            case SCHomeMoreSectionStyleArtist: {
+                SCHomeArtistCircleCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"ArtistCircleCell" forIndexPath:indexPath];
+                SCArtistModel *ar = extra.items[indexPath.item];
+                [cell configureWithName:ar.name imageURL:ar.avatarURL];
+                return cell;
+            }
+        }
+    }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
     switch (type) {
         case SCHomeSectionTypeShortcutGrid: {
@@ -644,7 +861,21 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 - (UICollectionReusableView *)collectionView:(UICollectionView *)collectionView
            viewForSupplementaryElementOfKind:(NSString *)kind
                                  atIndexPath:(NSIndexPath *)indexPath {
+    if ([kind isEqualToString:SCHomeGlobalFooterKind]) {
+        SCHomeLoadMoreFooterView *footer = [collectionView dequeueReusableSupplementaryViewOfKind:kind
+                                                                              withReuseIdentifier:@"GlobalFooter"
+                                                                                     forIndexPath:indexPath];
+        self.footerView = footer;
+        [self updateFooterState];
+        return footer;
+    }
     SCSectionHeaderView *header = [collectionView dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:@"Header" forIndexPath:indexPath];
+    NSInteger baseCount = (NSInteger)self.activeSections.count;
+    if (indexPath.section >= baseCount) {
+        SCHomeMoreSection *extra = self.visibleExtraSections[indexPath.section - baseCount];
+        [header configureWithTitle:extra.title subtitle:nil actionTitle:nil];
+        return header;
+    }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
     switch (type) {
         case SCHomeSectionTypeTodayPicks:
@@ -674,9 +905,53 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     return header;
 }
 
-#pragma mark - UICollectionViewDelegate
+#pragma mark - UIScrollViewDelegate & UICollectionViewDelegate
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (self.selectedFilterIndex == 2 || self.activeSections.count == 0) {
+        return;
+    }
+    NSNumber *key = @(self.selectedFilterIndex);
+    BOOL hasMore = self.hasMoreByFilter[key] ? self.hasMoreByFilter[key].boolValue : YES;
+    if ([self.loadingMoreFilters containsObject:key] || !hasMore) {
+        return;
+    }
+    if (self.lastLoadMoreErrorTime > 0 && (CFAbsoluteTimeGetCurrent() - self.lastLoadMoreErrorTime) < 3.0) {
+        return;
+    }
+    CGFloat visibleHeight = CGRectGetHeight(scrollView.bounds);
+    CGFloat contentHeight = scrollView.contentSize.height;
+    if (visibleHeight <= 0 || contentHeight <= visibleHeight) {
+        return;
+    }
+    if (scrollView.contentOffset.y + visibleHeight >= contentHeight - 280.0) {
+        [self loadMoreSections];
+    }
+}
 
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
+    NSInteger baseCount = (NSInteger)self.activeSections.count;
+    if (indexPath.section >= baseCount) {
+        SCHomeMoreSection *extra = self.visibleExtraSections[indexPath.section - baseCount];
+        switch (extra.style) {
+            case SCHomeMoreSectionStylePlaylist: {
+                SCPlaylistModel *pl = extra.items[indexPath.item];
+                [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
+                break;
+            }
+            case SCHomeMoreSectionStyleAlbum: {
+                SCAlbumModel *al = extra.items[indexPath.item];
+                [self.navigationController pushViewController:[[SCAlbumDetailViewController alloc] initWithAlbum:al] animated:YES];
+                break;
+            }
+            case SCHomeMoreSectionStyleArtist: {
+                SCArtistModel *ar = extra.items[indexPath.item];
+                [self.navigationController pushViewController:[[SCArtistDetailViewController alloc] initWithArtist:ar] animated:YES];
+                break;
+            }
+        }
+        return;
+    }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
     switch (type) {
         case SCHomeSectionTypeShortcutGrid: {

@@ -32,6 +32,9 @@
 @property (nonatomic, strong) UIButton *togglePasswordButton;
 @property (nonatomic, strong) UILabel *errorLabel;
 @property (nonatomic, strong) UIButton *submitButton;
+@property (nonatomic, strong) UIButton *demoLoginButton;
+@property (nonatomic, strong) UIActivityIndicatorView *demoSpinner;
+@property (nonatomic, assign) BOOL isDemoLoading;
 
 @end
 
@@ -193,9 +196,8 @@
     UIView *dividerRow = [self buildOtherLoginDivider];
     [self.cardView addSubview:dividerRow];
 
-    // 2f. Facebook / Apple / Google 横排 3 个胶囊占位按钮
+    // 2f. Apple / Google 横排 2 个胶囊占位按钮
     UIStackView *oauthStack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self buildOAuthPillWithTitle:@"Facebook" iconName:@"f.circle.fill" iconColor:[SCTheme colorWithHex:0x1877F2 alpha:1.0]],
         [self buildOAuthPillWithTitle:@"Apple" iconName:@"apple.logo" iconColor:[SCTheme textPrimaryColor]],
         [self buildOAuthPillWithTitle:@"Google" iconName:@"g.circle.fill" iconColor:[SCTheme colorWithHex:0x4285F4 alpha:1.0]],
     ]];
@@ -204,7 +206,27 @@
     oauthStack.spacing = 10.0;
     [self.cardView addSubview:oauthStack];
 
-    // 2g. 游客登录入口（WCDB 固定 guest 账户，退出后保留数据）
+    // 2g. 演示账号一键登录入口（与游客登录等大，WCDB 固定演示账号）
+    self.demoLoginButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.demoLoginButton.backgroundColor = [SCTheme cardColor];
+    self.demoLoginButton.layer.cornerRadius = 22.0;
+    self.demoLoginButton.layer.borderWidth = 0.8;
+    self.demoLoginButton.layer.borderColor = [[SCTheme brandGreenColor] colorWithAlphaComponent:0.45].CGColor;
+    [self.demoLoginButton setImage:[UIImage systemImageNamed:@"sparkles"] forState:UIControlStateNormal];
+    [self.demoLoginButton setTitle:@"  演示账号一键登录" forState:UIControlStateNormal];
+    [self.demoLoginButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
+    self.demoLoginButton.tintColor = [SCTheme brandGreenColor];
+    self.demoLoginButton.titleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+    [self.demoLoginButton addTarget:self action:@selector(handleDemoLoginTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.cardView addSubview:self.demoLoginButton];
+
+    self.demoSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    self.demoSpinner.color = [SCTheme brandGreenColor];
+    self.demoSpinner.hidesWhenStopped = YES;
+    self.demoSpinner.userInteractionEnabled = NO;
+    [self.demoLoginButton addSubview:self.demoSpinner];
+
+    // 2h. 游客登录入口（WCDB 固定 guest 账户，退出后保留数据）
     UIButton *guestButton = [UIButton buttonWithType:UIButtonTypeSystem];
     guestButton.backgroundColor = [SCTheme cardColor];
     guestButton.layer.cornerRadius = 22.0;
@@ -215,14 +237,6 @@
     guestButton.titleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
     [guestButton addTarget:self action:@selector(handleGuestLoginTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.cardView addSubview:guestButton];
-
-    UILabel *footerNote = [[UILabel alloc] init];
-    footerNote.text = @"Facebook / Apple / Google 登录暂为演示入口；游客账号仅保存在本机";
-    footerNote.font = [UIFont systemFontOfSize:11.0];
-    footerNote.textColor = [SCTheme textMutedColor];
-    footerNote.textAlignment = NSTextAlignmentCenter;
-    footerNote.numberOfLines = 0;
-    [self.cardView addSubview:footerNote];
 
     // Masonry 布局
     [self.scrollView mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -313,15 +327,21 @@
         make.height.mas_equalTo(42.0);
     }];
 
-    [guestButton mas_makeConstraints:^(MASConstraintMaker *make) {
+    [self.demoLoginButton mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(oauthStack.mas_bottom).offset(14.0);
         make.left.right.equalTo(self.fieldsStackView);
         make.height.mas_equalTo(44.0);
     }];
 
-    [footerNote mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(guestButton.mas_bottom).offset(14.0);
+    [self.demoSpinner mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.right.equalTo(self.demoLoginButton).offset(-16.0);
+        make.centerY.equalTo(self.demoLoginButton);
+    }];
+
+    [guestButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.demoLoginButton.mas_bottom).offset(10.0);
         make.left.right.equalTo(self.fieldsStackView);
+        make.height.mas_equalTo(44.0);
         make.bottom.equalTo(self.cardView).offset(-18.0);
     }];
 }
@@ -517,6 +537,32 @@
     }
 }
 
+- (void)handleDemoLoginTapped {
+    if (self.isDemoLoading) return;
+    [self dismissKeyboard];
+    self.errorLabel.hidden = YES;
+    self.isDemoLoading = YES;
+    self.demoLoginButton.enabled = NO;
+    [self.demoSpinner startAnimating];
+
+    __weak typeof(self) weakSelf = self;
+    [[SCUserManager sharedManager] loginAsDemoAccountWithCompletion:^(SCUserModel * _Nullable user, NSString * _Nullable errorMessage) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.isDemoLoading = NO;
+        strongSelf.demoLoginButton.enabled = YES;
+        [strongSelf.demoSpinner stopAnimating];
+
+        if (errorMessage || !user) {
+            [strongSelf showError:errorMessage ?: @"演示账号登录失败"];
+            return;
+        }
+        if (strongSelf.onAuthSuccess) {
+            strongSelf.onAuthSuccess(user, NO);
+        }
+    }];
+}
+
 - (void)handleGuestLoginTapped {
     [self dismissKeyboard];
     if (self.onGuestContinueTap) {
@@ -527,7 +573,7 @@
 - (void)handleOAuthPlaceholderTapped:(UIButton *)sender {
     NSString *provider = sender.accessibilityLabel ?: @"第三方";
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ 登录", provider]
-                                                                   message:@"当前本地学习项目未接入真实第三方 OAuth 授权，请使用上方用户名密码登录/注册，或点击「游客登录」。"
+                                                                   message:@"当前本地学习项目未接入真实第三方 OAuth 授权，请使用上方用户名密码登录/注册，或点击「演示账号一键登录」/「游客登录」。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
