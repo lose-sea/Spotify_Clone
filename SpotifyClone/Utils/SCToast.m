@@ -99,6 +99,7 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
     toastView.layer.shadowRadius = 10.0;
     toastView.alpha = 0.0;
     toastView.userInteractionEnabled = NO;
+//    toastView.layer.masksToBounds = YES;
 
     UILabel *label = [[UILabel alloc] init];
     label.text = message;
