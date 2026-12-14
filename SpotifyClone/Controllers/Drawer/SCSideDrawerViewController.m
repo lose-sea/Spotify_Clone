@@ -3,10 +3,10 @@
 //  SpotifyClone
 //
 //  严格对照用户实机截图（侧边抽屉视图）还原：
-//  - 顶部融合卡片（头像+用户名+查看个人资料 / 分割线 / + 添加帐号）
+//  - 顶部融合卡片（头像+用户名+查看个人资料 / 分割线 / + 添加账号）
 //  - 收听统计信息（附蓝色「全新」标签）、最近播放、你的更新、设置和隐私、下载内容
 //  - 圆形「活动（开启）」与「邀请好友」快捷圆标
-//  - 底部「消息 >」引导文案与「新消息」入口
+//  - 底部「消息 >」引导文案与「新消息」入口，最下方固定「退出登录」按钮
 //
 
 #import "SCSideDrawerViewController.h"
@@ -39,11 +39,46 @@
 }
 
 - (void)setupContent {
+    UIView *bottomBar = [[UIView alloc] init];
+    bottomBar.backgroundColor = [SCTheme surfaceElevatedColor];
+    [self.view addSubview:bottomBar];
+
+    UIView *topDivider = [[UIView alloc] init];
+    topDivider.backgroundColor = [SCTheme separatorColor];
+    [bottomBar addSubview:topDivider];
+
+    UIButton *logoutButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    logoutButton.backgroundColor = [SCTheme cardColor];
+    logoutButton.layer.cornerRadius = 23.0;
+    [logoutButton setImage:[UIImage systemImageNamed:@"rectangle.portrait.and.arrow.right"] forState:UIControlStateNormal];
+    [logoutButton setTitle:@"  退出登录" forState:UIControlStateNormal];
+    [logoutButton setTitleColor:[SCTheme errorColor] forState:UIControlStateNormal];
+    logoutButton.tintColor = [SCTheme errorColor];
+    logoutButton.titleLabel.font = [SCTheme bodyBoldFont];
+    [logoutButton addTarget:self action:@selector(handleLogoutTap) forControlEvents:UIControlEventTouchUpInside];
+    [bottomBar addSubview:logoutButton];
+
+    [bottomBar mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.right.bottom.equalTo(self.view);
+    }];
+    [topDivider mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.right.equalTo(bottomBar);
+        make.height.mas_equalTo(0.5);
+    }];
+    [logoutButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(bottomBar).offset(12.0);
+        make.left.equalTo(bottomBar).offset(16.0);
+        make.right.equalTo(bottomBar).offset(-16.0);
+        make.height.mas_equalTo(46.0);
+        make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideBottom).offset(-12.0);
+    }];
+
     UIScrollView *scroll = [[UIScrollView alloc] init];
     scroll.showsVerticalScrollIndicator = NO;
     [self.view addSubview:scroll];
     [scroll mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.edges.equalTo(self.view);
+        make.top.left.right.equalTo(self.view);
+        make.bottom.equalTo(bottomBar.mas_top);
     }];
 
     UIView *content = [[UIView alloc] init];
@@ -94,7 +129,7 @@
     [accountCard addSubview:cardDivider];
 
     UIControl *addAccountRow = [[UIControl alloc] init];
-    [addAccountRow addTarget:self action:@selector(handleLogoutTap) forControlEvents:UIControlEventTouchUpInside];
+    [addAccountRow addTarget:self action:@selector(handleAddAccountTap) forControlEvents:UIControlEventTouchUpInside];
     [accountCard addSubview:addAccountRow];
 
     UIView *plusCircle = [[UIView alloc] init];
@@ -106,7 +141,7 @@
     [plusCircle addSubview:plusIcon];
 
     UILabel *addAccLabel = [[UILabel alloc] init];
-    addAccLabel.text = @"添加帐号 / 切换登录";
+    addAccLabel.text = @"添加账号";
     addAccLabel.font = [SCTheme bodyBoldFont];
     addAccLabel.textColor = [SCTheme textPrimaryColor];
 
@@ -322,7 +357,7 @@
         make.left.equalTo(content).offset(20.0);
         make.right.equalTo(content).offset(-20.0);
         make.height.mas_equalTo(52.0);
-        make.bottom.equalTo(content).offset(-32.0);
+        make.bottom.equalTo(content).offset(-20.0);
     }];
     [msgCircle mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.centerY.equalTo(newMsgRow);
@@ -417,6 +452,10 @@
     } else if (sender.tag == 92) {
         [SCToast showMessage:@"你的更新动态暂未支持"];
     }
+}
+
+- (void)handleAddAccountTap {
+    [SCToast showMessage:@"多账号添加暂未支持，如需更换账号请点击下方「退出登录」"];
 }
 
 - (void)handleLogoutTap {
