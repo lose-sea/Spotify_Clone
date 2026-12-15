@@ -27,6 +27,10 @@
 @property (nonatomic, strong) SCAlbumModel *album;
 /// 专辑曲目列表（使用 copy 保护不可变数组语义，防止外部传入 NSMutableArray 被意外篡改）
 @property (nonatomic, copy) NSArray<SCSongModel *> *songs;
+/// 顶部固定导航栏（避开状态栏与灵动岛安全区，展示返回按钮与当前专辑名）
+@property (nonatomic, strong) UIView *topNavBar;
+/// 顶部导航栏居中专辑标题
+@property (nonatomic, strong) UILabel *navTitleLabel;
 /// 主滚动列表（包含 tableHeaderView 头部与曲目行）
 @property (nonatomic, strong) UITableView *tableView;
 /// 专辑收藏切换按钮（未收藏显示 + 圆圈，已收藏显示绿色对勾）
@@ -70,41 +74,75 @@
 
 #pragma mark - UI 构建
 
-/// 构建全屏 UITableView 与悬浮于左上角安全区的圆形半透明返回按钮
+/// 构建安全区顶部固定导航栏与下方 UITableView
 - (void)setupUI {
+    self.topNavBar = [[UIView alloc] init];
+    self.topNavBar.backgroundColor = [SCTheme backgroundColor];
+    [self.view addSubview:self.topNavBar];
+
+    UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    backBtn.tintColor = [SCTheme textPrimaryColor];
+    UIImageSymbolConfiguration *backCfg = [UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightSemibold];
+    [backBtn setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:backCfg] forState:UIControlStateNormal];
+    [backBtn addTarget:self action:@selector(handleBack) forControlEvents:UIControlEventTouchUpInside];
+    [self.topNavBar addSubview:backBtn];
+
+    self.navTitleLabel = [[UILabel alloc] init];
+    self.navTitleLabel.font = [SCTheme bodyBoldFont];
+    self.navTitleLabel.textColor = [SCTheme textPrimaryColor];
+    self.navTitleLabel.textAlignment = NSTextAlignmentCenter;
+    self.navTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.navTitleLabel.text = self.album.name.length > 0 ? self.album.name : @"专辑";
+    [self.topNavBar addSubview:self.navTitleLabel];
+
+    UIView *separator = [[UIView alloc] init];
+    separator.backgroundColor = [SCTheme separatorColor];
+    [self.topNavBar addSubview:separator];
+
+    [self.topNavBar mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.right.equalTo(self.view);
+        make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(48.0);
+    }];
+    [backBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(self.topNavBar.mas_safeAreaLayoutGuideLeft).offset(12.0);
+        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(6.0);
+        make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
+    }];
+    [self.navTitleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.centerY.equalTo(backBtn);
+        make.centerX.equalTo(self.topNavBar);
+        make.left.greaterThanOrEqualTo(self.topNavBar).offset(56.0);
+        make.right.lessThanOrEqualTo(self.topNavBar).offset(-56.0);
+    }];
+    [separator mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.right.bottom.equalTo(self.topNavBar);
+        make.height.mas_equalTo(0.5);
+    }];
+
     _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _tableView.backgroundColor = [SCTheme backgroundColor];
     _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     _tableView.dataSource = self;
     _tableView.delegate = self;
     _tableView.rowHeight = 64.0;
+    _tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     // 底部留出 MiniPlayer 高度与安全缓冲间距，避免最后一行歌曲被悬浮迷你播放器遮挡
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 28.0, 0);
     [_tableView registerClass:[SCSongTableViewCell class] forCellReuseIdentifier:@"SongCell"];
     _tableView.tableHeaderView = [self buildHeader];
     [self.view addSubview:_tableView];
-    [_tableView mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(self.view); }];
-
-    // 悬浮返回按钮：直接添加到 self.view 上并锚定 safeAreaLayoutGuideTop，不随列表滚动消失
-    UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    backBtn.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.45];
-    backBtn.layer.cornerRadius = 18.0;
-    backBtn.tintColor = [SCTheme textPrimaryColor];
-    [backBtn setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
-    [backBtn addTarget:self action:@selector(handleBack) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:backBtn];
-    [backBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(8.0);
-        make.left.equalTo(self.view.mas_safeAreaLayoutGuideLeft).offset(16.0);
-        make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
+    [_tableView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.topNavBar.mas_bottom);
+        make.left.right.bottom.equalTo(self.view);
     }];
+    [self.view bringSubviewToFront:self.topNavBar];
 }
 
 /// 构建专辑详情顶部渐变 Header（Masonry 约束仅在此处创建一次，不依赖 layoutSubviews 重复添加）
 - (UIView *)buildHeader {
     CGFloat w = CGRectGetWidth(UIScreen.mainScreen.bounds);
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 390.0)];
-    // tableHeaderView 具有固定初始高度 390pt，可直接以 header.bounds 设定渐变层 frame
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 346.0)];
+    // tableHeaderView 具有固定初始高度 346pt，可直接以 header.bounds 设定渐变层 frame
     CAGradientLayer *grad = [CAGradientLayer layer];
     grad.frame = header.bounds;
     grad.colors = @[(id)[SCTheme colorWithHex:0x2B3B4E alpha:1.0].CGColor, (id)[SCTheme backgroundColor].CGColor];
@@ -142,7 +180,7 @@
     [header addSubview:_favButton];
 
     [_coverView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(header).offset(64.0);
+        make.top.equalTo(header).offset(20.0);
         make.centerX.equalTo(header);
         make.size.mas_equalTo(CGSizeMake(196.0, 196.0));
     }];
@@ -173,6 +211,7 @@
 /// 根据当前 album 模型与 WCDB 收藏状态刷新头部标题、元信息、封面与收藏按钮图标
 - (void)refreshHeader {
     self.titleLabel.text = self.album.name;
+    self.navTitleLabel.text = self.album.name.length > 0 ? self.album.name : @"专辑";
     self.metaLabel.text = [NSString stringWithFormat:@"专辑 · %@ · %ld 首", self.album.artistName, (long)(self.songs.count ?: self.album.songCount)];
     [self.coverView sd_setImageWithURL:[SCURLHelper imageURLWithString:self.album.coverURL size:480] placeholderImage:[UIImage systemImageNamed:@"opticaldisc"]];
     BOOL fav = [[SCLibraryManager sharedManager] isAlbumFavorited:self.album.albumId];
