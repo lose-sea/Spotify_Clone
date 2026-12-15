@@ -12,6 +12,7 @@
 
 #import "SCMainTabBarController.h"
 #import "SCPremiumPlaceholderViewController.h"
+#import "../../App/SCNavigationController.h"
 #import "../Home/SCHomeViewController.h"
 #import "../Search/SCSearchViewController.h"
 #import "../Library/SCLibraryViewController.h"
@@ -97,9 +98,9 @@
     ];
 }
 
-/// 包装子控制器为 UINavigationController，并隐藏系统原生导航栏以使用各页面自定义 Spotify 顶栏
+/// 包装子控制器为 SCNavigationController，并隐藏系统原生导航栏以使用各页面自定义 Spotify 顶栏（同时保留侧滑返回）
 - (UINavigationController *)wrapNav:(UIViewController *)vc title:(NSString *)title icon:(NSString *)icon selectedIcon:(NSString *)selectedIcon {
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    SCNavigationController *nav = [[SCNavigationController alloc] initWithRootViewController:vc];
     nav.navigationBarHidden = YES;
     nav.tabBarItem = [[UITabBarItem alloc] initWithTitle:title
                                                    image:[UIImage systemImageNamed:icon]

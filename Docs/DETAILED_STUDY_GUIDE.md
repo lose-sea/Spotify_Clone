@@ -1,8 +1,8 @@
 # SpotifyClone 逐文件深度学习路径指南
 
-> 本文档面向已具备 Objective-C 基础语法（类、属性、协议/代理、Block）的学习者，按照**“先配置骨架 → 再基础设施与数据模型 → 再网络与数据库 → 再业务与音频引擎 → 再通用组件 → 最后由简到繁啃页面控制器”**的科学顺序，把全项目 **54 组核心文件**（3 组工程配置 + 51 组源码，共 **101 个 `.h/.m/.mm` 文件**）逐一拆解，精确到**每个文件做什么、先看哪些核心方法、涉及哪些 iOS/OC 知识点**。当前仓库全部源码均已补充详尽的中文工程注释，读代码时可结合注释对照理解。
+> 本文档面向已具备 Objective-C 基础语法（类、属性、协议/代理、Block）的学习者，按照**“先配置骨架 → 再基础设施与数据模型 → 再网络与数据库 → 再业务与音频引擎 → 再通用组件 → 最后由简到繁啃页面控制器”**的科学顺序，把全项目 **55 组核心文件**（3 组工程配置 + 52 组源码，共 **103 个 `.h/.m/.mm` 文件**）逐一拆解，精确到**每个文件做什么、先看哪些核心方法、涉及哪些 iOS/OC 知识点**。当前仓库全部源码均已补充详尽的中文工程注释，读代码时可结合注释对照理解。
 >
-> 注：如还没搞懂纯代码 Xcode 工程是怎么从零搭起来的，建议先读前置文档 `Docs/SETUP_AND_ESSENTIALS_GUIDE.md`；学习过程遇到高频原理疑问可参考 `Docs/question.md`；宏观阶段总表见 `Docs/LEARNING_ROADMAP.md`。本文档专门作为**源码阅读顺序手册**，可直接按编号从 `01` 一路打卡到 `54`。
+> 注：如还没搞懂纯代码 Xcode 工程是怎么从零搭起来的，建议先读前置文档 `Docs/SETUP_AND_ESSENTIALS_GUIDE.md`；学习过程遇到高频原理疑问可参考 `Docs/question.md`；宏观阶段总表见 `Docs/LEARNING_ROADMAP.md`。本文档专门作为**源码阅读顺序手册**，可直接按编号从 `01` 一路打卡到 `55`。
 
 ---
 
@@ -65,7 +65,7 @@
 
 ---
 
-## 二、逐文件详细学习路径（第 01 ~ 54 站）
+## 二、逐文件详细学习路径（第 01 ~ 55 站）
 
 ---
 
@@ -253,6 +253,7 @@
 - **涉及知识点**：GCD `dispatch_group_enter` / `dispatch_group_leave` / `dispatch_group_notify` 并发聚合、JSON → `YYModel` 批量转换、后台解析不卡 UI。
 
 #### 24. `SpotifyClone/Services/SCSearchService.h` & `.m`
+
 - **做什么的**：搜索业务服务（支持歌曲/专辑/艺人/歌单 4 分类分页、联想建议、热搜词）。
 - **重点看什么**：内部持有当前正在飞行的 `NSURLSessionDataTask *currentTask`，发起新搜索前先调用 `[self cancelCurrentSearch]` 取消旧请求，彻底解决“先发的慢请求后返回，覆盖了新关键词结果”的经典竞态 Bug。
 - **涉及知识点**：网络请求竞态条件（Race Condition）治理、`NSURLSessionDataTask cancel`、分页参数 `limit`/`offset` 与 `hasMore` 判断。
@@ -277,6 +278,7 @@
 > **阶段目标**：这是整个项目**含金量最高**的阶段！涵盖账号会话、内存缓存索引、AVPlayer 生产级播放架构、后台锁屏播控、以及断点续传离线下载。
 
 #### 26. `SpotifyClone/Managers/SCUserManager.h` & `.m`
+
 - **做什么的**：用户注册、登录、游客模式与会话持久化管理器。
 - **重点看什么**：
   - 密码校验流程（调用 `SCPasswordHasher` 加盐哈希比对）。
@@ -367,17 +369,17 @@
 
 ---
 
-### 第 9 阶段：页面控制器层 Controllers（38 ~ 54，按由浅入深排序）
+### 第 9 阶段：页面控制器层 Controllers（38 ~ 55，按由浅入深排序）
 > **阶段目标**：把前面所有模块串联成完整的 App。先看容器与简单页面，再看播放器与详情页，最后攻克三大最复杂的主页面。
 
-#### 9A. 容器与导航骨架（38 ~ 41）
+#### 9A. 容器与导航骨架（38 ~ 42）
 
 #### 38. `SpotifyClone/Controllers/Drawer/SCDrawerContainerViewController.h` & `.m`（★ 手势重点）
 - **做什么的**：最外层容器控制器，左藏侧边抽屉，右放主 TabBar。
 - **重点看什么**：
   - **父子控制器规范**：`addChildViewController:` → `addSubview:` → `didMoveToParentViewController:` 三步曲。
   - **动态约束动画**：用 `MASConstraint *drawerLeftConstraint` 缓存左侧约束，拖动或开关抽屉时动态改 `mas_equalTo(...)` 并调 `[self.view layoutIfNeeded]`。
-  - **手势冲突解决（精华！）**：`gestureRecognizerShouldBegin:` 中，纵向速度大于横向直接放行给列表滚动；抽屉关闭时**只响应屏幕最左 28pt 边缘右滑**，完美避免与首页横向滚动的 `UICollectionView` 抢手势！
+  - **手势冲突解决（精华！）**：`gestureRecognizerShouldBegin:` 中，纵向速度大于横向直接放行给列表滚动；抽屉关闭时先通过 `isMainNavigationAtRoot` 检查当前激活 Tab 是否位于根页面（处于二级及以上页面时直接返回 `NO`，将左边缘 28pt 右滑手势让位给 `SCNavigationController` 的系统侧滑返回，避免在详情页误拉出抽屉），仅在根页面且屏幕最左 28pt 边缘右滑才触发抽屉，完美避免与首页横向滚动的 `UICollectionView` 及二级页侧滑返回抢手势！
 - **涉及知识点**：自定义容器控制器（View Controller Containment）、Masonry 动态约束、`UIPanGestureRecognizer` 速度/位移判定与多手势冲突治理。
 
 #### 39. `SpotifyClone/Controllers/Drawer/SCSideDrawerViewController.h` & `.m`
@@ -391,35 +393,45 @@
 - **做什么的**：5 Tab 主容器（主页 / 搜索 / 音乐库 / Premium / 创建(+)），同时全局挂载悬浮的 `SCMiniPlayerView`。
 - **重点看什么**：
   - `<UITabBarControllerDelegate>` 的 `tabBarController:shouldSelectViewController:`：**拦截第 5 个「创建(+)」Tab 返回 `NO`**，不切换页面而是原地弹出 `SCCreateSheetView`！
+  - `wrapNav:title:icon:selectedIcon:`：使用 `SCNavigationController` 包装 5 个 Tab 子控制器，隐藏系统原生导航栏的同时保留二级页面边缘侧滑返回能力。
   - `SCMiniPlayerView` 挂载在 `self.view` 上方，所以切 Tab 不会打断播放；点击展开模态弹出 `SCFullPlayerViewController`。
   - `pushViewControllerInActiveTab:`：让抽屉菜单可以从当前激活的任意 Tab 导航栈平滑 Push 二级页。
 - **涉及知识点**：`UITabBarController` 定制与拦截、`UITabBarAppearance` 深色毛玻璃外观（iOS 15+）、全局悬浮视图管理。
 
-#### 41. `SpotifyClone/Controllers/Main/SCPremiumPlaceholderViewController.h` & `.m`
+#### 41. `SpotifyClone/App/SCNavigationController.h` & `.m`（★ 侧滑返回重点）
+- **做什么的**：主 Tab 统一使用的自定义导航控制器基类，解决隐藏原生 `UINavigationBar` 后系统侧滑返回手势失效的问题，并统一深色背景与状态栏样式转发。
+- **重点看什么**：
+  - `viewDidLoad` 中设置 `navigationBarHidden = YES` 后，将 `self.interactivePopGestureRecognizer.delegate = self` 主动接管系统边缘侧滑手势。
+  - `gestureRecognizerShouldBegin:` 中严格执行 `self.viewControllers.count > 1 && !self.isTransitioning && self.transitionCoordinator == nil` 守卫（防止根控制器触发侧滑卡死导航栈，以及快速连点 `push` 引起转场动画竞态）。
+  - `gestureRecognizer:shouldBeRequiredToFailByGestureRecognizer:` 让边缘侧滑返回优先于页面内部横向 `UIScrollView` 滚动。
+  - `childViewControllerForStatusBarStyle` 将状态栏样式控制权转发给栈顶 `topViewController`。
+- **涉及知识点**：`interactivePopGestureRecognizer` 原理与代理接管、导航栈状态守卫（`isTransitioning` + `transitionCoordinator`）、手势失败依赖（Failure Requirement）、状态栏外观转发。
+
+#### 42. `SpotifyClone/Controllers/Main/SCPremiumPlaceholderViewController.h` & `.m`
 - **做什么的**：Premium 会员 Tab 的深色风格诚实占位页。
 - **重点看什么**：`UIScrollView` + Masonry 垂直滚动内容撑开技巧（`contentView` 约束到 `scrollView` 四边并固定宽度）。
 - **涉及知识点**：`UIScrollView` 与 Auto Layout / Masonry 配合的标准写法。
 
-#### 9B. 登录与认证流（42 ~ 43）
+#### 9B. 登录与认证流（43 ~ 44）
 
-#### 42. `SpotifyClone/Controllers/Login/SCLoginWelcomeViewController.h` & `.m`
+#### 43. `SpotifyClone/Controllers/Login/SCLoginWelcomeViewController.h` & `.m`
 - **做什么的**：暗紫舞台光效登录欢迎页（支持进邮箱登录、进注册页、3 个第三方占位按钮、底部游客继续）。
 - **重点看什么**：`CAGradientLayer` 在 `viewDidLayoutSubviews` 中更新 `frame` 实现背景图到底部 `#121212` 的无缝过渡。
 - **涉及知识点**：`CAGradientLayer` 渐变层（为什么必须在 `viewDidLayoutSubviews` 设 frame，因为 Masonry 算完布局后才有真实尺寸）、`UIStackView` 按钮排布。
 
-#### 43. `SpotifyClone/Controllers/Login/SCEmailAuthViewController.h` & `.m`
+#### 44. `SpotifyClone/Controllers/Login/SCEmailAuthViewController.h` & `.m`
 - **做什么的**：登录与注册双模式复用的极简表单页。
 - **重点看什么**：通过模式枚举复用同一套界面、密码输入框明文/密文切换（`secureTextEntry`）、键盘弹起收起与表单校验防重复点击。
 - **涉及知识点**：`UITextField` 与 `UITextFieldDelegate`、登录/注册页面模式复用、对接 `SCUserManager` 异步回调。
 
-#### 9C. 播放器与歌词三剑客（44 ~ 46）
+#### 9C. 播放器与歌词三剑客（45 ~ 47）
 
-#### 44. `SpotifyClone/Controllers/Player/SCPlayQueueViewController.h` & `.m`
+#### 45. `SpotifyClone/Controllers/Player/SCPlayQueueViewController.h` & `.m`
 - **做什么的**：当前播放队列管理弹窗（切歌、左滑移出队列）。
 - **重点看什么**：以 iOS 15+ `UISheetPresentationController` 弹窗形式展示队列列表，并与 `SCMusicPlayerManager.queueManager` 联动。
 - **涉及知识点**：`UISheetPresentationController` 半屏弹窗、`UITableView` 左滑删除（`trailingSwipeActionsConfigurationForRowAtIndexPath:`）。
 
-#### 45. `SpotifyClone/Controllers/Player/SCLyricViewController.h` & `.m`（★ 交互亮点）
+#### 46. `SpotifyClone/Controllers/Player/SCLyricViewController.h` & `.m`（★ 交互亮点）
 - **做什么的**：全屏滚动歌词页（支持中英双语、当前行放大高亮、点击任意一行跳转播放）。
 - **重点看什么**：
   - 监听进度通知 → 调 `SCLyricModel lineIndexForTime:` 二分定位 → `scrollToRowAtIndexPath:atScrollPosition:UITableViewScrollPositionMiddle`。
@@ -427,7 +439,7 @@
   - 点击任意行调用 `seekToTime:line.timestamp` 实现点哪唱哪。
 - **涉及知识点**：`UIScrollViewDelegate` 拖拽状态追踪、延迟调度防抖、动态行高计算（`UITableViewAutomaticDimension`）。
 
-#### 46. `SpotifyClone/Controllers/Player/SCFullPlayerViewController.h` & `.m`
+#### 47. `SpotifyClone/Controllers/Player/SCFullPlayerViewController.h` & `.m`
 - **做什么的**：全屏可滚动完整播放器（封面动态主色渐变背景、拖动进度条 Seek、播控、喜欢、下载、队列、内嵌「歌词预览」卡片、下滑关闭）。
 - **重点看什么**：
   - **`UISlider` 拖动防抖动**：按下拖动时设置 `isDraggingSlider = YES` 屏蔽播放器定时进度刷新，松手（`TouchUpInside` / `TouchUpOutside`）时才真正调 `seekToTime:`，防止滑块来回跳动。
@@ -435,47 +447,47 @@
   - 内嵌歌词预览卡点击无缝跳转 `SCLyricViewController`。
 - **涉及知识点**：`UISlider` 连续事件与防抖、多媒体页面多通知联动、实时状态与本地收藏/下载状态双同步。
 
-#### 9D. 下载管理与抽屉二级页（47 ~ 48）
+#### 9D. 下载管理与抽屉二级页（48 ~ 49）
 
-#### 47. `SpotifyClone/Controllers/Download/SCDownloadViewController.h` & `.m`
+#### 48. `SpotifyClone/Controllers/Download/SCDownloadViewController.h` & `.m`
 - **做什么的**：离线下载管理页（展示下载进度条、暂停/恢复/重试按钮、左滑删除、点击离线秒播）。
 - **重点看什么**：监听 `SCDownloadDidUpdateNotification` 刷新进度，点击已完成的歌曲直接交给 `SCMusicPlayerManager` 走本地沙盒播放。
 - **涉及知识点**：任务状态机 UI 映射（5 种下载状态对应不同按钮与文案）、进度实时刷新优化。
 
-#### 48. `SpotifyClone/Controllers/Settings/SCSecondaryPages.h` & `.m`
+#### 49. `SpotifyClone/Controllers/Settings/SCSecondaryPages.h` & `.m`
 - **做什么的**：把 3 个轻量抽屉二级页收在一个文件里：`SCRecentPlayViewController`（最近播放）、`SCSettingsViewController`（设置与缓存清理）、`SCProfileViewController`（个人资料与改昵称）。
 - **重点看什么**：
   - `SCSettingsViewController` 如何调用 `SDImageCache.sharedImageCache` 计算和清理磁盘图片缓存。
   - `SCProfileViewController` 修改昵称后写回 WCDB 并触发全局 `SCUserDidChangeNotification` 同步更新抽屉和首页头像。
 - **涉及知识点**：`SDImageCache` 缓存管理、轻量化页面合并组织。
 
-#### 9E. 详情页三剑客（49 ~ 51）
+#### 9E. 详情页三剑客（50 ~ 52）
 
-#### 49. `SpotifyClone/Controllers/Detail/SCAlbumDetailViewController.h` & `.m`
+#### 50. `SpotifyClone/Controllers/Detail/SCAlbumDetailViewController.h` & `.m`
 - **做什么的**：专辑详情页（封面头图、收藏专辑、全部播放、按曲序展示歌曲列表）。
 - **重点看什么**：最标准的“详情页模板”——网络拉取 → 加载态/错误态切换 → Header 视图 + `UITableView` → 点击播放整张专辑。
 - **涉及知识点**：列表页标准状态机（Loading / Content / Empty / Error）、整表播放队列传递。
 
-#### 50. `SpotifyClone/Controllers/Detail/SCArtistDetailViewController.h` & `.m`
+#### 51. `SpotifyClone/Controllers/Detail/SCArtistDetailViewController.h` & `.m`
 - **做什么的**：艺人详情页（艺人头图、关注/取消关注、热门歌曲、专辑列表与艺人简介）。
 - **重点看什么**：单页聚合展示多接口数据（`/artists` + `/artist/album` + `/artist/desc`），关注状态与 `SCLibraryManager` 实时同步，以及专辑行使用系统原生 `UITableViewCellAccessoryDisclosureIndicator` 精简自定义箭头子视图。
 - **涉及知识点**：多区块 `UITableView` 分区管理（`numberOfSectionsInTableView:`）、系统原生 `accessoryType` 复用。
 
-#### 51. `SpotifyClone/Controllers/Detail/SCPlaylistDetailViewController.h` & `.m`
+#### 52. `SpotifyClone/Controllers/Detail/SCPlaylistDetailViewController.h` & `.m`
 - **做什么的**：歌单详情页，同时兼容**在线歌单、用户自建歌单、「我喜欢的歌曲」虚拟歌单**三种模式。
 - **重点看什么**：
   - 如何在同一个 Controller 中通过模式区分：在线歌单走 `SCMusicService` 分页拉曲；自建歌单和“我喜欢”走 `SCLibraryManager` 读本地 WCDB，并支持重命名歌单、删除歌单和从歌单移除歌曲。
   - 顶部动态取色渐变背景头图。
 - **涉及知识点**：高复用 Controller 设计、分页加载（Load More）、在线/离线双数据源统一渲染。
 
-#### 9F. 三大主 Tab 核心页面（52 ~ 54，压轴大关）
+#### 9F. 三大主 Tab 核心页面（53 ~ 55，压轴大关）
 
-#### 52. `SpotifyClone/Controllers/Library/SCLibraryViewController.h` & `.m`
+#### 53. `SpotifyClone/Controllers/Library/SCLibraryViewController.h` & `.m`
 - **做什么的**：音乐库 Tab（顶栏头像呼出抽屉、筛选 Chip：歌单/艺人/专辑/已下载、置顶「我喜欢的歌曲」、自建歌单与收藏列表、搜索与排序）。
 - **重点看什么**：监听 `SCLibraryDidChangeNotification`、`SCUserDidChangeNotification` 和 `SCDownloadDidUpdateNotification`，把来自 WCDB 的多种数据模型聚合筛选后统一渲染。
 - **涉及知识点**：多数据源内存聚合与筛选、监听业务通知自动刷新。
 
-#### 53. `SpotifyClone/Controllers/Home/SCHomeViewController.h` & `.m`（★ UIKit 布局巅峰）
+#### 54. `SpotifyClone/Controllers/Home/SCHomeViewController.h` & `.m`（★ UIKit 布局巅峰）
 - **做什么的**：Spotify 风格首页，全项目布局最丰富的一页。
 - **重点看什么**：
   - **`UICollectionViewCompositionalLayout` 实战**：如何在一个 `UICollectionView` 里同时实现：
@@ -487,7 +499,7 @@
   - 监听播放器切歌通知，精准刷新「开始收听」里当前在播歌曲的 Spotify 绿字高亮。
 - **涉及知识点**：`UICollectionViewCompositionalLayout`（`NSCollectionLayoutItem` / `Group` / `Section` / `BoundarySupplementaryItem`）、正交滚动（Orthogonal Scrolling）、下拉刷新（`UIRefreshControl`）。
 
-#### 54. `SpotifyClone/Controllers/Search/SCSearchViewController.h` & `.m`（★ 交互最复杂）
+#### 55. `SpotifyClone/Controllers/Search/SCSearchViewController.h` & `.m`（★ 交互最复杂）
 - **做什么的**：完整搜索系统（未激活态彩色分类浏览网格 + 激活态 WCDB 搜索历史与联想词 + 320ms 防抖 `/cloudsearch` 4 分类分页结果 + 真实网络错误重试态）。
 - **重点看什么**：
   - **三态切换状态机**：浏览分类态（Browse） ↔ 输入历史/联想态（History/Suggest） ↔ 搜索结果态（Result，含歌曲/专辑/艺人/歌单 4 个子 Tab）。
@@ -525,9 +537,9 @@
   - *小练习*：关闭本地 `node app.js` 后下拉刷新首页，观察 `SCNetworkManager.m` 如何捕获错误并回传给 UI；再打印 `dbPath` 用 SQLite 工具打开查看真实 10 张表数据。
 - [ ] **Day 4 ~ 5（26 ~ 32）**：精读全部 7 个 Managers（重点精读 `SCMusicPlayerManager.m` 和 `SCDownloadManager.m`）。
   - *小练习*：在 `SCMusicPlayerManager.m` 观察 `loadToken` 在快速连点 5 次下一首时如何拦截过期的网络回调；尝试下载一首歌后关掉本地 API，验证离线秒播。
-- [ ] **Day 6（33 ~ 43）**：读完 5 组 Views、抽屉手势容器、5-Tab 拦截和登录流。
-  - *小练习*：在 `SCDrawerContainerViewController.m` 的 `gestureRecognizerShouldBegin:` 打印 `startPoint.x` 和 `velocity`，亲身感受左缘 28pt 防手势冲突的效果。
-- [ ] **Day 7（44 ~ 51）**：读完播放器三剑客、下载页、设置页和详情页三剑客。
+- [ ] **Day 6（33 ~ 44）**：读完 5 组 Views、抽屉手势容器、5-Tab 拦截、自定义导航控制器与登录流。
+  - *小练习*：在 `SCDrawerContainerViewController.m` 的 `gestureRecognizerShouldBegin:` 打印 `startPoint.x` 和 `velocity`，并在二级详情页测试屏幕左边缘右滑，观察 `isMainNavigationAtRoot` 如何把左边缘手势让位给 `SCNavigationController` 的侧滑返回。
+- [ ] **Day 7（45 ~ 52）**：读完播放器三剑客、下载页、设置页和详情页三剑客。
   - *小练习*：在 `SCLyricViewController.m` 手动滑动歌词，断点追踪防自动回弹逻辑。
-- [ ] **Day 8 ~ 9（52 ~ 54）**：压轴攻克音乐库、首页 `CompositionalLayout` 和搜索三态防抖。
+- [ ] **Day 8 ~ 9（53 ~ 55）**：压轴攻克音乐库、首页 `CompositionalLayout` 和搜索三态防抖。
   - *小练习*：试着在 `SCHomeViewController.m` 给其中一个横向滚动分区改一下 `group` 宽度或间距，直观理解 `NSCollectionLayoutDimension` 的 `fractionalWidth` 和 `absolute`。

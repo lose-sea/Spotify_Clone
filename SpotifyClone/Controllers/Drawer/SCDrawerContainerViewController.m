@@ -6,7 +6,7 @@
 //  【核心技术点】
 //  1. UIKit 父子控制器标准接入流程：addChildViewController -> addSubview -> 约束 -> didMoveToParentViewController
 //  2. Masonry 持有 MASConstraint *drawerLeftConstraint 动态更新抽屉 X 偏移，严禁在手势/动画中反复 mas_makeConstraints
-//  3. UIPanGestureRecognizer + UIGestureRecognizerDelegate 解决首页横向 CollectionView 与边缘右滑打开抽屉的手势冲突
+//  3. UIPanGestureRecognizer + UIGestureRecognizerDelegate 解决首页横向 CollectionView、二级页侧滑返回与边缘右滑打开抽屉的手势冲突
 //  4. 抽屉拖动进度线性驱动半透明遮罩 dimOverlayView.alpha，并在松手时依据速度阈值(±300pt/s)与位移半程自动吸附
 //
 
@@ -147,7 +147,20 @@
 
 #pragma mark - Pan Gesture & Conflict Handling
 
-/// 手势识别准入控制（解决与子页面垂直列表、首页横向轮播 CollectionView 的手势冲突）
+/// 判断主界面当前激活导航栈是否处于根控制器（二级及以上页面需将左边缘右滑让位给侧滑返回）
+- (BOOL)isMainNavigationAtRoot {
+    if ([self.mainViewController isKindOfClass:[UITabBarController class]]) {
+        UIViewController *selected = ((UITabBarController *)self.mainViewController).selectedViewController;
+        if ([selected isKindOfClass:[UINavigationController class]]) {
+            return ((UINavigationController *)selected).viewControllers.count <= 1;
+        }
+    } else if ([self.mainViewController isKindOfClass:[UINavigationController class]]) {
+        return ((UINavigationController *)self.mainViewController).viewControllers.count <= 1;
+    }
+    return YES;
+}
+
+/// 手势识别准入控制（解决与子页面垂直列表、首页横向轮播 CollectionView 及二级页侧滑返回的手势冲突）
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (![gestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]]) return YES;
     UIPanGestureRecognizer *pan = (UIPanGestureRecognizer *)gestureRecognizer;
@@ -160,7 +173,11 @@
     if (self.isDrawerOpen) {
         return velocity.x < 0;
     }
-    // 抽屉关闭时，仅屏幕左边缘 28pt 内右滑才触发抽屉，不抢夺首页横向 CollectionView 滑动
+    // 处于二级及以上页面时，将屏幕左边缘右滑手势让位给 SCNavigationController 的侧滑返回
+    if (![self isMainNavigationAtRoot]) {
+        return NO;
+    }
+    // 抽屉关闭且处于一级页面时，仅屏幕左边缘 28pt 内右滑才触发抽屉，不抢夺首页横向 CollectionView 滑动
     CGPoint startPoint = [pan locationInView:self.view];
     return startPoint.x <= 28.0 && velocity.x > 0;
 }
