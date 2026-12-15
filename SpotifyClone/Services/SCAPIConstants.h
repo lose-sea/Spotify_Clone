@@ -13,7 +13,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// 教学笔记（指针常量写法）：
+// 指针常量写法：
 // const 放在 * 右边是 OC 声明全局字符串常量的标准写法：
 // • const NSString *a（const 在 * 左边）：修饰的是内容，指针 a 还能被别人改成指向别的字符串。
 // • NSString *const a（const 在 * 右边）：把指针本身锁死，全项目任何代码都不能再篡改 SCAPIPathCloudSearch 的指向。

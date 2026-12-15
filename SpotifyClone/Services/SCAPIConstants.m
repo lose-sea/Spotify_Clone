@@ -8,24 +8,24 @@
 #import "SCAPIConstants.h"
 
 #pragma mark - 搜索相关路径
-NSString *const SCAPIPathCloudSearch       = @"/cloudsearch";
-NSString *const SCAPIPathSearchSuggest     = @"/search/suggest";
-NSString *const SCAPIPathSearchHotDetail   = @"/search/hot/detail";
+NSString *const SCAPIPathCloudSearch       = @"/cloudsearch";   // 搜索结果
+NSString *const SCAPIPathSearchSuggest     = @"/search/suggest";    // 联想词
+NSString *const SCAPIPathSearchHotDetail   = @"/search/hot/detail"; // 热搜榜
 
 #pragma mark - 首页推荐与榜单路径
-NSString *const SCAPIPathPlaylistCatlist   = @"/playlist/catlist";
-NSString *const SCAPIPathPersonalized      = @"/personalized";
-NSString *const SCAPIPathPersonalizedNewSong = @"/personalized/newsong";
-NSString *const SCAPIPathBanner            = @"/banner";
-NSString *const SCAPIPathToplist           = @"/toplist";
-NSString *const SCAPIPathTopPlaylist       = @"/top/playlist";
-NSString *const SCAPIPathTopAlbum          = @"/top/album";
-NSString *const SCAPIPathTopArtists        = @"/top/artists";
+NSString *const SCAPIPathPlaylistCatlist   = @"/playlist/catlist";  // 歌单分类
+NSString *const SCAPIPathPersonalized      = @"/personalized";      // 推荐歌单
+NSString *const SCAPIPathPersonalizedNewSong = @"/personalized/newsong";    // 推荐新歌
+NSString *const SCAPIPathBanner            = @"/banner";    // 轮播
+NSString *const SCAPIPathToplist           = @"/toplist";   // 榜单
+NSString *const SCAPIPathTopPlaylist       = @"/top/playlist";  // 精选歌单
+NSString *const SCAPIPathTopAlbum          = @"/top/album"; // 新碟
+NSString *const SCAPIPathTopArtists        = @"/top/artists";   // 热门艺人
 
 #pragma mark - 歌曲与歌词路径
-NSString *const SCAPIPathSongDetail        = @"/song/detail";
-NSString *const SCAPIPathSongURLV1         = @"/song/url/v1";
-NSString *const SCAPIPathLyric             = @"/lyric";
+NSString *const SCAPIPathSongDetail        = @"/song/detail";   // 歌曲详情
+NSString *const SCAPIPathSongURLV1         = @"/song/url/v1";   // 实时播放链
+NSString *const SCAPIPathLyric             = @"/lyric"; // 歌词 + 翻译
 
 #pragma mark - 歌单、专辑与艺人详情路径
 NSString *const SCAPIPathPlaylistDetail    = @"/playlist/detail";
