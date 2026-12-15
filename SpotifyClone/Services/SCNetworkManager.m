@@ -18,6 +18,7 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
 
 /// AFNetworking 核心会话管理器（内部维护 NSURLSession 与连接池，应长期复用同一实例）
 @property (nonatomic, strong) AFHTTPSessionManager *sessionManager;
+
 /// 缓存的匿名游客 Cookie；使用 copy 修饰防止外部传入可变 NSMutableString 时被意外篡改
 @property (nonatomic, copy, nullable) NSString *anonymousCookie;
 
@@ -55,8 +56,10 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
         
         // 将 JSON 字节流反序列化为 OC 的 NSDictionary / NSArray
         _sessionManager.responseSerializer = [AFJSONResponseSerializer serializer];
-        // 部分接口或代理层可能返回 text/plain / text/html 头但内容实为 JSON，需扩充可接收 MIME 类型避免解析报错
+
+        // 把 AFNetworking 原来“只读不能改”的白名单集合，复印成一份“可以往里加东西”的可变集合。
         NSMutableSet *types = [NSMutableSet setWithSet:_sessionManager.responseSerializer.acceptableContentTypes];
+        // 部分接口或代理层可能返回 text/plain / text/html 头但内容实为 JSON，需扩充可接收 MIME 类型避免解析报错
         [types addObject:@"text/plain"];
         [types addObject:@"text/html"];
         _sessionManager.responseSerializer.acceptableContentTypes = types;
