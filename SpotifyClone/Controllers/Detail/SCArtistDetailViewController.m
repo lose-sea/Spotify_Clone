@@ -22,6 +22,8 @@
 #import <Masonry/Masonry.h>
 #import <SDWebImage/SDWebImage.h>
 
+static const CGFloat kSCArtistHeroHeight = 288.0;
+
 #pragma mark - 专辑与单曲行 Cell（带 56×56 真实封面 + 发行年份/类型）
 
 /// 艺人详情页「专辑与单曲」分区专用单元格
@@ -229,12 +231,18 @@
 /// 艺人完整简介文本（用于顶部 3 行截断展示与弹窗全文阅读）
 @property (nonatomic, copy) NSString *bioText;
 
+/// 顶部固定导航栏（覆盖状态栏与灵动岛安全区，避免艺人照片与摄像头/状态栏重叠）
+@property (nonatomic, strong) UIView *topNavBar;
+/// 顶部导航栏居中艺人名称标题
+@property (nonatomic, strong) UILabel *navTitleLabel;
 /// 主列表（采用 UITableViewStyleGrouped 避免分区头吸顶遮挡顶部返回按钮）
 @property (nonatomic, strong) UITableView *tableView;
 /// 持有 tableHeaderView 引用，便于根据简介行数动态调整其 frame 高度
 @property (nonatomic, strong) UIView *headerContainer;
-/// 顶部 260pt 高艺人写真/头像大图
+/// 顶部 288pt 高艺人写真/头像大图
 @property (nonatomic, strong) UIImageView *heroView;
+/// 艺人头图底部融黑渐变层（在 viewDidLayoutSubviews 同步更新 frame）
+@property (nonatomic, strong) CAGradientLayer *heroGradientLayer;
 /// 叠加于大图底部的艺人名称大字标题
 @property (nonatomic, strong) UILabel *nameLabel;
 /// 紧贴艺人名称下方的 3 行简介标签（支持点击弹出全文 Alert）
@@ -274,56 +282,102 @@
 
 #pragma mark - UI 构建
 
-/// 构建沉浸式列表与悬浮返回按钮
+/// 构建安全区顶部固定导航栏与下方沉浸式列表
 - (void)setupUI {
-    // 使用 Grouped 样式避免分区头吸顶时与左上角返回按钮重叠
+    self.topNavBar = [[UIView alloc] init];
+    self.topNavBar.backgroundColor = [SCTheme backgroundColor];
+    [self.view addSubview:self.topNavBar];
+
+    UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    backBtn.tintColor = [SCTheme textPrimaryColor];
+    UIImageSymbolConfiguration *backCfg = [UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightSemibold];
+    [backBtn setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:backCfg] forState:UIControlStateNormal];
+    [backBtn addTarget:self action:@selector(handleBack) forControlEvents:UIControlEventTouchUpInside];
+    [self.topNavBar addSubview:backBtn];
+
+    self.navTitleLabel = [[UILabel alloc] init];
+    self.navTitleLabel.font = [SCTheme bodyBoldFont];
+    self.navTitleLabel.textColor = [SCTheme textPrimaryColor];
+    self.navTitleLabel.textAlignment = NSTextAlignmentCenter;
+    self.navTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.navTitleLabel.text = self.artist.name.length > 0 ? self.artist.name : @"艺人";
+    [self.topNavBar addSubview:self.navTitleLabel];
+
+    UIView *separator = [[UIView alloc] init];
+    separator.backgroundColor = [SCTheme separatorColor];
+    [self.topNavBar addSubview:separator];
+
+    [self.topNavBar mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.right.equalTo(self.view);
+        make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(48.0);
+    }];
+    [backBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(self.topNavBar.mas_safeAreaLayoutGuideLeft).offset(12.0);
+        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(6.0);
+        make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
+    }];
+    [self.navTitleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.centerY.equalTo(backBtn);
+        make.centerX.equalTo(self.topNavBar);
+        make.left.greaterThanOrEqualTo(self.topNavBar).offset(56.0);
+        make.right.lessThanOrEqualTo(self.topNavBar).offset(-56.0);
+    }];
+    [separator mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.right.bottom.equalTo(self.topNavBar);
+        make.height.mas_equalTo(0.5);
+    }];
+
+    // 使用 Grouped 样式避免分区头吸顶；顶部锚定在 topNavBar 下方，彻底避开灵动岛与前置摄像头区域
     _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
     _tableView.backgroundColor = [SCTheme backgroundColor];
     _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     _tableView.dataSource = self;
     _tableView.delegate = self;
-    // 禁止系统自动注入顶部状态栏安全区内边距，使艺人顶部大图真正延伸至屏幕最顶端（Edge-to-Edge）
     _tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    if (@available(iOS 15.0, *)) {
+        _tableView.sectionHeaderTopPadding = 0.0;
+    }
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 34.0, 0);
     [_tableView registerClass:[SCSongTableViewCell class] forCellReuseIdentifier:@"SongCell"];
     [_tableView registerClass:[SCArtistAlbumCell class] forCellReuseIdentifier:@"AlbumCell"];
     [_tableView registerClass:[SCArtistSkeletonCell class] forCellReuseIdentifier:@"SkeletonCell"];
     _tableView.tableHeaderView = [self buildHeader];
     [self.view addSubview:_tableView];
-    [_tableView mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(self.view); }];
-
-    // 悬浮返回按钮锚定安全区顶部，确保不同刘海/灵动岛机型上均不与状态栏重叠
-    UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    backBtn.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.5];
-    backBtn.layer.cornerRadius = 18.0;
-    backBtn.tintColor = [SCTheme textPrimaryColor];
-    [backBtn setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
-    [backBtn addTarget:self action:@selector(handleBack) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:backBtn];
-    [backBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(8.0);
-        make.left.equalTo(self.view.mas_safeAreaLayoutGuideLeft).offset(16.0);
-        make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
+    [_tableView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.topNavBar.mas_bottom);
+        make.left.right.bottom.equalTo(self.view);
     }];
+    [self.view bringSubviewToFront:self.topNavBar];
 }
 
-/// 构建艺人头部视图：260pt 顶部渐变大图 + 艺人名 + 3 行简介 + 关注/播放行
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // CALayer 不参与 Auto Layout，需在布局完成后同步渐变层尺寸，并根据实际宽度更新顶对齐裁剪比例
+    self.heroGradientLayer.frame = self.heroView.bounds;
+    if (self.heroView.image) {
+        [self updateHeroImageCropForImage:self.heroView.image];
+    }
+}
+
+/// 构建艺人头部视图：288pt 顶部渐变大图 + 艺人名 + 3 行简介 + 关注/播放行
 - (UIView *)buildHeader {
     CGFloat w = CGRectGetWidth(UIScreen.mainScreen.bounds);
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 396.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 424.0)];
     header.backgroundColor = [SCTheme backgroundColor];
     self.headerContainer = header;
 
-    _heroView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, w, 260.0)];
+    _heroView = [[UIImageView alloc] init];
     _heroView.contentMode = UIViewContentModeScaleAspectFill;
     _heroView.clipsToBounds = YES;
     _heroView.backgroundColor = [SCTheme cardColor];
-    // 顶部大图固定高度 260pt，底部 40%~100% 透明渐变融合至主题背景色，突出白色大号艺人名
-    CAGradientLayer *grad = [CAGradientLayer layer];
-    grad.frame = _heroView.bounds;
-    grad.colors = @[(id)[UIColor clearColor].CGColor, (id)[SCTheme backgroundColor].CGColor];
-    grad.locations = @[@0.4, @1.0];
-    [_heroView.layer addSublayer:grad];
+    // 顶部大图固定高度 288pt，仅保留底部 52%~100% 渐变融合至主题背景色，突出白色大号艺人名
+    self.heroGradientLayer = [CAGradientLayer layer];
+    self.heroGradientLayer.colors = @[
+        (id)[UIColor clearColor].CGColor,
+        (id)[SCTheme backgroundColor].CGColor
+    ];
+    self.heroGradientLayer.locations = @[@0.52, @1.0];
+    [_heroView.layer addSublayer:self.heroGradientLayer];
 
     _nameLabel = [[UILabel alloc] init];
     _nameLabel.font = [UIFont systemFontOfSize:34.0 weight:UIFontWeightHeavy];
@@ -358,6 +412,10 @@
     [header addSubview:_followButton];
     [header addSubview:playBtn];
 
+    [_heroView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.right.equalTo(header);
+        make.height.mas_equalTo(kSCArtistHeroHeight);
+    }];
     [_nameLabel mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.equalTo(header).offset(SCMarginHorizontal);
         make.right.equalTo(header).offset(-SCMarginHorizontal);
@@ -387,7 +445,12 @@
 /// 刷新艺人头部数据与关注态，并根据简介文本实际渲染高度动态重算 tableHeaderView 高度
 - (void)refreshHeader {
     self.nameLabel.text = self.artist.name;
-    [self.heroView sd_setImageWithURL:[SCURLHelper imageURLWithString:self.artist.avatarURL size:640]];
+    self.navTitleLabel.text = self.artist.name.length > 0 ? self.artist.name : @"艺人";
+    __weak typeof(self) weakSelf = self;
+    [self.heroView sd_setImageWithURL:[SCURLHelper imageURLWithString:self.artist.avatarURL size:640]
+                            completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
+        [weakSelf updateHeroImageCropForImage:image];
+    }];
 
     // 将简介中的换行符压缩为空格，保证 3 行摘要紧凑排版不留大片空白
     NSString *cleanBio = [self.bioText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -410,13 +473,30 @@
                                              context:nil];
         bioH = ceil(MIN(rect.size.height, 54.0));
     }
-    CGFloat targetH = 260.0 + 4.0 + bioH + 14.0 + 50.0 + 14.0;
+    CGFloat targetH = kSCArtistHeroHeight + 4.0 + bioH + 14.0 + 50.0 + 14.0;
     if (fabs(CGRectGetHeight(self.headerContainer.frame) - targetH) > 1.0) {
         // 修改 tableHeaderView 的 frame 后必须重新赋值给 tableView.tableHeaderView，UITableView 才会重新计算内容区偏移
         CGRect f = self.headerContainer.frame;
         f.size.height = targetH;
         self.headerContainer.frame = f;
         self.tableView.tableHeaderView = self.headerContainer;
+    }
+}
+
+/// 当头像为 1:1 正方形或竖图时，从图片顶部（y=0）开始取可见比例区域，防止人物头顶被居中裁剪
+- (void)updateHeroImageCropForImage:(nullable UIImage *)image {
+    if (!image || image.size.width <= 0.0 || image.size.height <= 0.0) {
+        self.heroView.layer.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
+        return;
+    }
+    CGFloat viewW = CGRectGetWidth(self.heroView.bounds) > 0.0 ? CGRectGetWidth(self.heroView.bounds) : CGRectGetWidth(UIScreen.mainScreen.bounds);
+    CGFloat viewAspect = viewW / kSCArtistHeroHeight;
+    CGFloat imgAspect = image.size.width / image.size.height;
+    if (imgAspect < viewAspect) {
+        CGFloat visibleRatio = MAX(0.1, MIN(1.0, imgAspect / viewAspect));
+        self.heroView.layer.contentsRect = CGRectMake(0.0, 0.0, 1.0, visibleRatio);
+    } else {
+        self.heroView.layer.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
     }
 }
 
