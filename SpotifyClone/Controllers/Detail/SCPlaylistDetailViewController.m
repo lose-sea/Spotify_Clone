@@ -38,6 +38,10 @@
 /// 自建歌单底部的「推荐的歌曲」列表（来自首页真实推荐流）
 @property (nonatomic, copy) NSArray<SCSongModel *> *recommendedSongs;
 
+/// 顶部固定导航栏（避开状态栏与灵动岛安全区，防止封面与列表文字被遮挡）
+@property (nonatomic, strong) UIView *topNavBar;
+/// 顶部导航栏居中歌单标题
+@property (nonatomic, strong) UILabel *navTitleLabel;
 /// 主列表（承载双模板 Header 与曲目/推荐分区）
 @property (nonatomic, strong) UITableView *tableView;
 /// 在线歌单请求时的居中加载指示器
@@ -86,8 +90,8 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [SCTheme backgroundColor];
-    [self setupTableView];
     [self setupTopBar];
+    [self setupTableView];
     [self bindNotifications];
     [self loadData];
     // 仅用户自建歌单下方加载「推荐的歌曲」，方便快速向新歌单添歌
@@ -102,34 +106,61 @@
 
 #pragma mark - UI 构建（顶栏 & 双模板头部）
 
-/// 构建悬浮于安全区顶部的返回按钮；自建歌单额外在右侧放置「···」管理菜单入口
+/// 构建安全区顶部固定导航栏（左返回 + 中间标题 + 自建歌单右侧「···」管理按钮）
 - (void)setupTopBar {
-    UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    backBtn.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.45];
-    backBtn.layer.cornerRadius = 18.0;
-    backBtn.tintColor = [SCTheme textPrimaryColor];
-    [backBtn setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
-    [backBtn addTarget:self action:@selector(handleBack) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:backBtn];
+    self.topNavBar = [[UIView alloc] init];
+    self.topNavBar.backgroundColor = [SCTheme backgroundColor];
+    [self.view addSubview:self.topNavBar];
 
+    UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    backBtn.tintColor = [SCTheme textPrimaryColor];
+    UIImageSymbolConfiguration *backCfg = [UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightSemibold];
+    [backBtn setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:backCfg] forState:UIControlStateNormal];
+    [backBtn addTarget:self action:@selector(handleBack) forControlEvents:UIControlEventTouchUpInside];
+    [self.topNavBar addSubview:backBtn];
+
+    self.navTitleLabel = [[UILabel alloc] init];
+    self.navTitleLabel.font = [SCTheme bodyBoldFont];
+    self.navTitleLabel.textColor = [SCTheme textPrimaryColor];
+    self.navTitleLabel.textAlignment = NSTextAlignmentCenter;
+    self.navTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.navTitleLabel.text = self.playlist.name.length > 0 ? self.playlist.name : @"歌单";
+    [self.topNavBar addSubview:self.navTitleLabel];
+
+    UIView *separator = [[UIView alloc] init];
+    separator.backgroundColor = [SCTheme separatorColor];
+    [self.topNavBar addSubview:separator];
+
+    [self.topNavBar mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.right.equalTo(self.view);
+        make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(48.0);
+    }];
     [backBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(8.0);
-        make.left.equalTo(self.view.mas_safeAreaLayoutGuideLeft).offset(16.0);
+        make.left.equalTo(self.topNavBar.mas_safeAreaLayoutGuideLeft).offset(12.0);
+        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(6.0);
         make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
+    }];
+    [self.navTitleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.centerY.equalTo(backBtn);
+        make.centerX.equalTo(self.topNavBar);
+        make.left.greaterThanOrEqualTo(self.topNavBar).offset(56.0);
+        make.right.lessThanOrEqualTo(self.topNavBar).offset(-56.0);
+    }];
+    [separator mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.right.bottom.equalTo(self.topNavBar);
+        make.height.mas_equalTo(0.5);
     }];
 
     if (self.playlist.isUserCreated) {
         UIButton *moreBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-        moreBtn.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.45];
-        moreBtn.layer.cornerRadius = 18.0;
         moreBtn.tintColor = [SCTheme textPrimaryColor];
         [moreBtn setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
         [moreBtn addTarget:self action:@selector(handlePlaylistManage) forControlEvents:UIControlEventTouchUpInside];
-        [self.view addSubview:moreBtn];
+        [self.topNavBar addSubview:moreBtn];
 
         [moreBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-            make.top.equalTo(backBtn);
-            make.right.equalTo(self.view.mas_safeAreaLayoutGuideRight).offset(-16.0);
+            make.centerY.equalTo(backBtn);
+            make.right.equalTo(self.topNavBar.mas_safeAreaLayoutGuideRight).offset(-12.0);
             make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
         }];
     }
@@ -143,6 +174,7 @@
     _tableView.dataSource = self;
     _tableView.delegate = self;
     _tableView.rowHeight = 64.0;
+    _tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     // 底部预留 MiniPlayer 悬浮栏空间
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 30.0, 0);
     [_tableView registerClass:[SCSongTableViewCell class] forCellReuseIdentifier:@"SongCell"];
@@ -151,8 +183,10 @@
     [self.view addSubview:_tableView];
 
     [_tableView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.edges.equalTo(self.view);
+        make.top.equalTo(self.topNavBar.mas_bottom);
+        make.left.right.bottom.equalTo(self.view);
     }];
+    [self.view bringSubviewToFront:self.topNavBar];
 
     _loadingView = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
     _loadingView.color = [SCTheme brandGreenColor];
@@ -193,7 +227,7 @@
 /// 严格对照截图 1（我的歌单 1）的自建歌单头部
 - (UIView *)buildUserPlaylistHeader {
     CGFloat width = CGRectGetWidth(UIScreen.mainScreen.bounds);
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 344.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 292.0)];
     header.backgroundColor = [SCTheme backgroundColor];
 
     CAGradientLayer *grad = [CAGradientLayer layer];
@@ -294,7 +328,7 @@
     [header addSubview:playAllBtn];
 
     [_headerCoverView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(header).offset(72.0);
+        make.top.equalTo(header).offset(20.0);
         make.left.equalTo(header).offset(SCMarginHorizontal);
         make.size.mas_equalTo(CGSizeMake(116.0, 116.0));
     }];
@@ -342,7 +376,7 @@
 /// 模板 B：在线歌单 &「我喜欢的歌曲」标准居中大封面渐变头部
 - (UIView *)buildStandardHeaderView {
     CGFloat width = CGRectGetWidth(UIScreen.mainScreen.bounds);
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 404.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 360.0)];
     header.backgroundColor = [SCTheme backgroundColor];
 
     // 渐变层：我喜欢的歌曲固定使用标志性深紫渐变；在线歌单先用默认酒红兜底，图片下载后动态取主色替换
@@ -401,7 +435,7 @@
     [header addSubview:_favButton];
 
     [_headerCoverView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(header).offset(64.0);
+        make.top.equalTo(header).offset(20.0);
         make.centerX.equalTo(header);
         make.size.mas_equalTo(CGSizeMake(196.0, 196.0));
     }];
@@ -437,6 +471,7 @@
 /// 根据当前模式（自建 / 我喜欢的 / 在线）刷新头部封面、元信息、渐变主色及收藏图标
 - (void)updateHeaderUI {
     self.headerTitleLabel.text = self.playlist.name;
+    self.navTitleLabel.text = self.playlist.name.length > 0 ? self.playlist.name : @"歌单";
     if (self.playlist.isUserCreated) {
         self.headerMetaLabel.text = self.playlist.creatorName ?: ([SCUserManager sharedManager].currentUser.nickname ?: @"我");
         if (self.playlist.coverURL.length > 0) {
