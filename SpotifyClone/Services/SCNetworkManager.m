@@ -57,6 +57,7 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
         // 将 JSON 字节流反序列化为 OC 的 NSDictionary / NSArray
         _sessionManager.responseSerializer = [AFJSONResponseSerializer serializer];
 
+        // 扩展允许接收的响应头类型
         // 把 AFNetworking 原来“只读不能改”的白名单集合，复印成一份“可以往里加东西”的可变集合。
         NSMutableSet *types = [NSMutableSet setWithSet:_sessionManager.responseSerializer.acceptableContentTypes];
         // 部分接口或代理层可能返回 text/plain / text/html 头但内容实为 JSON，需扩充可接收 MIME 类型避免解析报错
@@ -86,6 +87,7 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
                                allowAnonRetry:(BOOL)allowAnonRetry
                                       success:(SCNetworkSuccessBlock)success
                                       failure:(SCNetworkFailureBlock)failure {
+    
     // 若内存中已缓存匿名 Cookie，则随请求头一并携带
     NSMutableDictionary *headers = [NSMutableDictionary dictionary];
     if (self.anonymousCookie.length > 0) {
@@ -121,6 +123,7 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
         // 遇到需要登录（301）时，自动调用本地 API 匿名游客接口兜底并重试一次；
         // 需同时满足 allowAnonRetry == YES 且当前请求不是匿名接口本身，彻底杜绝死循环。
         if (code == 301 && allowAnonRetry && ![path isEqualToString:SCAPIPathRegisterAnonimous]) {
+            // 获取网易云 API 的匿名游客接口
             [weakSelf fetchAnonymousCookieWithCompletion:^(BOOL ok) {
                 if (ok) {
                     // 拿到匿名 Cookie 后携带新 Cookie 重试原请求，并将 allowAnonRetry 设为 NO 限制最多重试 1 次
@@ -137,9 +140,11 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
 
         // 3. 统一拦截非 200 业务错误码（优先提取服务端返回的 msg / message）
         if (code != 200) {
+            // 这里不用 == nil,是因为JSON里返回 "msg": null, 解析出来的的是 NSNull 对象
             NSString *msg = [dict[@"msg"] isKindOfClass:[NSString class]] ? dict[@"msg"] :
                             ([dict[@"message"] isKindOfClass:[NSString class]] ? dict[@"message"] : [NSString stringWithFormat:@"服务返回业务错误码 %ld", (long)code]);
-            NSError *bizError = [NSError errorWithDomain:SCNetworkErrorDomain
+            
+            NSError *bizError = [NSError errorWithDomain:SCNetworkErrorDomain   // 指定错误域, 标明错误来源是自己封装的网络层
                                                     code:code
                                                 userInfo:@{NSLocalizedDescriptionKey: msg}];
             [weakSelf invokeFailure:failure error:bizError];

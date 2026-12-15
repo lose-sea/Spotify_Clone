@@ -52,6 +52,8 @@ typedef NS_ENUM(NSInteger, SCHomeMoreSectionStyle) {
 @property (nonatomic, copy) NSArray *items;
 @end
 
+
+
 #pragma mark - SCMusicService
 
 @interface SCMusicService : NSObject

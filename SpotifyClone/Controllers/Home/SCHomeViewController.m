@@ -8,7 +8,8 @@
 //    1) 在线推荐流：SCMusicService 拉取首页基础载荷（SCHomeFeedPayload）及按 Tab 隔离的分页扩展分区（SCHomeMoreSection）；
 //    2) 本地关注聚合：SCLibraryManager 从 WCDB 读取当前用户已关注的艺人列表，再并发请求艺人热门单曲做交替去重合并。
 //  - 顶部头像 + 联动胶囊栏（全部 / [音乐 → 弹簧展开 关注中] / 播客 / 有声书）
-//  - 「全部 / 音乐」6 大真实在线分区：快捷网格 → 今日推荐 → 推荐电台（三连头像彩卡）→ 收录专辑（带标签）→ 你最爱的艺人 → 为你精选歌单
+//  - 「全部」综合发现流：6 卡快捷网格 → 开始收听（3 行横向分页歌曲列）→ 猜你喜欢 → 推荐电台 → 你最爱的艺人 → 收录你喜爱歌曲的专辑
+//  - 「音乐」音乐专属流：2 卡榜单快捷区 → 听点不一样的（新歌横滑卡）→ 新碟首发 → 热门音乐榜单 → 你喜欢的艺人 → 音乐精选歌单
 //  - 「关注中」单列最新发布彩色大卡片：优先拉取 WCDB 已关注艺人的热门单曲，未关注时回退最新推荐新歌
 //  - 关键工程要点：Masonry 单次约束纪律、CompositionalLayout 正交横滑（orthogonalScrollingBehavior）、
 //    feedRequestToken 异步竞态防护、dispatch_group 并发聚合、NSNotificationCenter 解绑与 weak/strong 防循环引用。
@@ -98,12 +99,14 @@ static NSString *const SCHomeGlobalFooterKind = @"SCHomeGlobalFooter";
 
 /// 首页基础分区枚举（与 activeSections 中的 NSNumber 一一对应，决定排版样式与数据源分支）
 typedef NS_ENUM(NSInteger, SCHomeSectionType) {
-    SCHomeSectionTypeShortcutGrid = 0,     ///< 顶部 2 列快捷访问歌单网格（无 SectionHeader）
-    SCHomeSectionTypeTodayPicks,           ///< 今日推荐（横向连续滚动单曲卡片）
+    SCHomeSectionTypeShortcutGrid = 0,     ///< 顶部 2 列快捷访问歌单/榜单网格（无 SectionHeader）
+    SCHomeSectionTypeQuickListenRows,      ///< 「全部」专属：开始收听（3 行一列横向分页歌曲列表）
+    SCHomeSectionTypeTodayPicks,           ///< 听点不一样的 / 今日推荐（横向连续滚动单曲封面卡片）
     SCHomeSectionTypeRadioPicks,           ///< 推荐电台（横向连续滚动三连头像彩色卡片）
-    SCHomeSectionTypeFavoriteAlbums,       ///< 收录你喜爱歌曲的专辑（带 EP/专辑 角标）
-    SCHomeSectionTypeFavoriteArtists,      ///< 你最爱的艺人（横向连续滚动圆形头像）
-    SCHomeSectionTypeCuratedPlaylists,     ///< 为你精选歌单（横向连续滚动歌单卡片）
+    SCHomeSectionTypeFavoriteAlbums,       ///< 收录你喜爱歌曲的专辑 / 新碟首发（带 EP/专辑 角标）
+    SCHomeSectionTypeMusicCharts,          ///< 「音乐」专属：热门音乐榜单（官方榜单横向卡片）
+    SCHomeSectionTypeFavoriteArtists,      ///< 你最爱的艺人 / 你喜欢的艺人（横向连续滚动圆形头像）
+    SCHomeSectionTypeCuratedPlaylists,     ///< 猜你喜欢 / 音乐精选歌单（横向连续滚动歌单卡片）
     SCHomeSectionTypeFollowingReleases     ///< 「关注中」专属：单列纵向发布的彩色大卡片
 };
 
@@ -380,6 +383,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     _collectionView.contentInset = UIEdgeInsetsMake(6.0, 0, SCMiniPlayerHeight + 34.0, 0);
 
     [_collectionView registerClass:[SCQuickAccessCell class] forCellWithReuseIdentifier:@"QuickCell"];
+    [_collectionView registerClass:[SCHomeSongRowCell class] forCellWithReuseIdentifier:@"SongRowCell"];
     [_collectionView registerClass:[SCHomeTagMediaCardCell class] forCellWithReuseIdentifier:@"TagMediaCell"];
     [_collectionView registerClass:[SCHomeRadioCardCell class] forCellWithReuseIdentifier:@"RadioCell"];
     [_collectionView registerClass:[SCHomeArtistCircleCell class] forCellWithReuseIdentifier:@"ArtistCircleCell"];
@@ -467,8 +471,11 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
             switch (type) {
                 case SCHomeSectionTypeShortcutGrid:
                     return [strongSelf shortcutGridSectionLayout];
+                case SCHomeSectionTypeQuickListenRows:
+                    return [strongSelf quickListenRowsSectionLayout];
                 case SCHomeSectionTypeTodayPicks:
                 case SCHomeSectionTypeRadioPicks:
+                case SCHomeSectionTypeMusicCharts:
                 case SCHomeSectionTypeCuratedPlaylists:
                     return [strongSelf horizontalCardSectionWithWidth:152.0 height:206.0];
                 case SCHomeSectionTypeFavoriteAlbums:
@@ -507,6 +514,25 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
     section.interGroupSpacing = 8.0;
     section.contentInsets = NSDirectionalEdgeInsetsMake(6.0, SCMarginHorizontal, 16.0, SCMarginHorizontal);
+    return section;
+}
+
+/// 构建「全部」专属的 3 行一列横向分页歌曲列表（「开始收听」分区）
+- (NSCollectionLayoutSection *)quickListenRowsSectionLayout {
+    NSCollectionLayoutSize *itemSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
+                                                                      heightDimension:[NSCollectionLayoutDimension absoluteDimension:60.0]];
+    NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:itemSize];
+
+    NSCollectionLayoutSize *groupSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:0.88]
+                                                                       heightDimension:[NSCollectionLayoutDimension absoluteDimension:192.0]];
+    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:groupSize subitem:item count:3];
+    group.interItemSpacing = [NSCollectionLayoutSpacing fixedSpacing:6.0];
+
+    NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
+    section.orthogonalScrollingBehavior = UICollectionLayoutSectionOrthogonalScrollingBehaviorGroupPaging;
+    section.interGroupSpacing = 14.0;
+    section.contentInsets = NSDirectionalEdgeInsetsMake(4.0, SCMarginHorizontal, 18.0, SCMarginHorizontal);
+    section.boundarySupplementaryItems = @[[self buildHeaderItemWithHeight:54.0]];
     return section;
 }
 
@@ -678,6 +704,19 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     return fallback.count > 8 ? [fallback subarrayWithRange:NSMakeRange(0, 8)] : fallback;
 }
 
+/// 获取当前筛选维度下的顶部快捷歌单/榜单列表：
+/// - 「音乐(1)」：优先取官方榜单 topLists 前 2 项（1 行 2 卡），贴合音乐 Tab 顶部清爽布局；
+/// - 「全部(0)」：取推荐歌单 quickPlaylists 最多 6 项（2 列 × 3 行）。
+- (NSArray<SCPlaylistModel *> *)shortcutPlaylistsForCurrentFilter {
+    if (!self.feed) return @[];
+    if (self.selectedFilterIndex == 1) {
+        NSArray<SCPlaylistModel *> *source = (self.feed.topLists.count >= 2) ? self.feed.topLists : self.feed.quickPlaylists;
+        return source.count > 2 ? [source subarrayWithRange:NSMakeRange(0, 2)] : (source ?: @[]);
+    }
+    NSArray<SCPlaylistModel *> *allQuick = self.feed.quickPlaylists ?: @[];
+    return allQuick.count > 6 ? [allQuick subarrayWithRange:NSMakeRange(0, 6)] : allQuick;
+}
+
 /// 根据当前 selectedFilterIndex 与数据可用性重建 activeSections、切换可见分页扩展数据并刷新列表
 - (void)rebuildSections {
     NSMutableArray<NSNumber *> *secs = [NSMutableArray array];
@@ -686,12 +725,23 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
             [secs addObject:@(SCHomeSectionTypeFollowingReleases)];
         }
     } else if (self.feed) {
-        if (self.feed.quickPlaylists.count >= 2)       [secs addObject:@(SCHomeSectionTypeShortcutGrid)];
-        if (self.feed.listenSongs.count > 0)           [secs addObject:@(SCHomeSectionTypeTodayPicks)];
-        if (self.feed.topArtists.count >= 3)           [secs addObject:@(SCHomeSectionTypeRadioPicks)];
-        if (self.feed.latestAlbums.count > 0)          [secs addObject:@(SCHomeSectionTypeFavoriteAlbums)];
-        if (self.feed.topArtists.count > 0)            [secs addObject:@(SCHomeSectionTypeFavoriteArtists)];
-        if (self.feed.recommendedPlaylists.count > 0)  [secs addObject:@(SCHomeSectionTypeCuratedPlaylists)];
+        if (self.selectedFilterIndex == 1) {
+            // 「音乐」Tab：2 卡榜单快捷区 → 听点不一样的 → 新碟首发 → 热门音乐榜单 → 你喜欢的艺人 → 音乐精选歌单
+            if ([self shortcutPlaylistsForCurrentFilter].count >= 2) [secs addObject:@(SCHomeSectionTypeShortcutGrid)];
+            if (self.feed.listenSongs.count > 0)                     [secs addObject:@(SCHomeSectionTypeTodayPicks)];
+            if (self.feed.latestAlbums.count > 0)                    [secs addObject:@(SCHomeSectionTypeFavoriteAlbums)];
+            if (self.feed.topLists.count > 0)                        [secs addObject:@(SCHomeSectionTypeMusicCharts)];
+            if (self.feed.topArtists.count > 0)                      [secs addObject:@(SCHomeSectionTypeFavoriteArtists)];
+            if (self.feed.recommendedPlaylists.count > 0)            [secs addObject:@(SCHomeSectionTypeCuratedPlaylists)];
+        } else {
+            // 「全部」Tab：6 卡快捷网格 → 开始收听(3行横滑) → 猜你喜欢 → 推荐电台 → 你最爱的艺人 → 收录你喜爱歌曲的专辑
+            if ([self shortcutPlaylistsForCurrentFilter].count >= 2) [secs addObject:@(SCHomeSectionTypeShortcutGrid)];
+            if (self.feed.listenSongs.count > 0)                     [secs addObject:@(SCHomeSectionTypeQuickListenRows)];
+            if (self.feed.recommendedPlaylists.count > 0)            [secs addObject:@(SCHomeSectionTypeCuratedPlaylists)];
+            if (self.feed.topArtists.count >= 3)                     [secs addObject:@(SCHomeSectionTypeRadioPicks)];
+            if (self.feed.topArtists.count > 0)                      [secs addObject:@(SCHomeSectionTypeFavoriteArtists)];
+            if (self.feed.latestAlbums.count > 0)                    [secs addObject:@(SCHomeSectionTypeFavoriteAlbums)];
+        }
     }
 
     self.activeSections = secs;
@@ -701,6 +751,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         self.visibleExtraSections = self.extraSectionsByFilter[@(self.selectedFilterIndex)] ?: @[];
     }
     self.stateOverlayView.hidden = (secs.count > 0 || self.feed != nil);
+    [self.collectionView.collectionViewLayout invalidateLayout];
     [self.collectionView reloadData];
     [self updateFooterState];
 }
@@ -845,10 +896,12 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[section] integerValue];
     switch (type) {
-        case SCHomeSectionTypeShortcutGrid:      return MIN((NSInteger)self.feed.quickPlaylists.count, 6);
+        case SCHomeSectionTypeShortcutGrid:      return (NSInteger)[self shortcutPlaylistsForCurrentFilter].count;
+        case SCHomeSectionTypeQuickListenRows:   return (NSInteger)self.feed.listenSongs.count;
         case SCHomeSectionTypeTodayPicks:        return (NSInteger)self.feed.listenSongs.count;
         case SCHomeSectionTypeRadioPicks:        return MIN((NSInteger)self.feed.topArtists.count, 6);
         case SCHomeSectionTypeFavoriteAlbums:    return (NSInteger)self.feed.latestAlbums.count;
+        case SCHomeSectionTypeMusicCharts:       return (NSInteger)self.feed.topLists.count;
         case SCHomeSectionTypeFavoriteArtists:   return (NSInteger)self.feed.topArtists.count;
         case SCHomeSectionTypeCuratedPlaylists:  return (NSInteger)self.feed.recommendedPlaylists.count;
         case SCHomeSectionTypeFollowingReleases: return (NSInteger)[self currentReleaseSongs].count;
@@ -889,8 +942,20 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     switch (type) {
         case SCHomeSectionTypeShortcutGrid: {
             SCQuickAccessCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"QuickCell" forIndexPath:indexPath];
-            SCPlaylistModel *pl = self.feed.quickPlaylists[indexPath.item];
+            SCPlaylistModel *pl = [self shortcutPlaylistsForCurrentFilter][indexPath.item];
             [cell configureWithTitle:pl.name imageURL:pl.coverURL];
+            return cell;
+        }
+        case SCHomeSectionTypeQuickListenRows: {
+            SCHomeSongRowCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"SongRowCell" forIndexPath:indexPath];
+            SCSongModel *song = self.feed.listenSongs[indexPath.item];
+            NSString *playingId = [SCMusicPlayerManager sharedManager].currentSong.songId;
+            BOOL isCurrentPlaying = (playingId.length > 0 && [playingId isEqualToString:song.songId]);
+            [cell configureWithSong:song isCurrentPlaying:isCurrentPlaying];
+            __weak typeof(self) weakSelf = self;
+            cell.onMoreTap = ^{
+                [SCSongActionHelper presentActionsForSong:song fromViewController:weakSelf removablePlaylistId:nil onUpdated:nil];
+            };
             return cell;
         }
         case SCHomeSectionTypeTodayPicks: {
@@ -922,6 +987,15 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
             SCAlbumModel *al = self.feed.latestAlbums[indexPath.item];
             NSString *tag = (al.songCount > 0 && al.songCount <= 5) ? @"EP" : @"专辑";
             [cell configureWithTitle:al.name subtitle:al.artistName tagText:tag imageURL:al.coverURL];
+            return cell;
+        }
+        case SCHomeSectionTypeMusicCharts: {
+            SCHomeTagMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"TagMediaCell" forIndexPath:indexPath];
+            SCPlaylistModel *pl = self.feed.topLists[indexPath.item];
+            NSString *sub = pl.trackCount > 0
+                ? [NSString stringWithFormat:@"榜单・%ld 首歌曲", (long)pl.trackCount]
+                : [NSString stringWithFormat:@"榜单・播放 %@", [SCURLHelper formatPlayCount:pl.playCount]];
+            [cell configureWithTitle:pl.name subtitle:sub tagText:@"榜单" imageURL:pl.coverURL];
             return cell;
         }
         case SCHomeSectionTypeFavoriteArtists: {
@@ -986,21 +1060,28 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         return header;
     }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
+    BOOL isMusicMode = (self.selectedFilterIndex == 1);
     switch (type) {
+        case SCHomeSectionTypeQuickListenRows:
+            [header configureWithTitle:@"开始收听" subtitle:@"体验根据你的音乐品味打造的专属歌单" actionTitle:nil];
+            break;
         case SCHomeSectionTypeTodayPicks:
-            [header configureWithTitle:@"今日推荐" subtitle:nil actionTitle:nil];
+            [header configureWithTitle:(isMusicMode ? @"听点不一样的" : @"今日推荐") subtitle:nil actionTitle:nil];
             break;
         case SCHomeSectionTypeRadioPicks:
             [header configureWithTitle:@"推荐电台" subtitle:nil actionTitle:nil];
             break;
         case SCHomeSectionTypeFavoriteAlbums:
-            [header configureWithTitle:@"收录你喜爱歌曲的专辑" subtitle:nil actionTitle:nil];
+            [header configureWithTitle:(isMusicMode ? @"新碟首发" : @"收录你喜爱歌曲的专辑") subtitle:nil actionTitle:nil];
+            break;
+        case SCHomeSectionTypeMusicCharts:
+            [header configureWithTitle:@"热门音乐榜单" subtitle:nil actionTitle:nil];
             break;
         case SCHomeSectionTypeFavoriteArtists:
-            [header configureWithTitle:@"你最爱的艺人" subtitle:nil actionTitle:nil];
+            [header configureWithTitle:(isMusicMode ? @"你喜欢的艺人" : @"你最爱的艺人") subtitle:nil actionTitle:nil];
             break;
         case SCHomeSectionTypeCuratedPlaylists:
-            [header configureWithTitle:@"为你精选歌单" subtitle:nil actionTitle:nil];
+            [header configureWithTitle:(isMusicMode ? @"音乐精选歌单" : @"猜你喜欢") subtitle:nil actionTitle:nil];
             break;
         case SCHomeSectionTypeFollowingReleases: {
             // 有已关注艺人单曲时显示「关注艺人的最新发布」，回退模式时提示「最新发行推荐」
@@ -1068,10 +1149,11 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
     switch (type) {
         case SCHomeSectionTypeShortcutGrid: {
-            SCPlaylistModel *pl = self.feed.quickPlaylists[indexPath.item];
+            SCPlaylistModel *pl = [self shortcutPlaylistsForCurrentFilter][indexPath.item];
             [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
             break;
         }
+        case SCHomeSectionTypeQuickListenRows:
         case SCHomeSectionTypeTodayPicks: {
             [[SCMusicPlayerManager sharedManager] playSongs:self.feed.listenSongs startIndex:indexPath.item];
             break;
@@ -1084,6 +1166,11 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         case SCHomeSectionTypeFavoriteAlbums: {
             SCAlbumModel *al = self.feed.latestAlbums[indexPath.item];
             [self.navigationController pushViewController:[[SCAlbumDetailViewController alloc] initWithAlbum:al] animated:YES];
+            break;
+        }
+        case SCHomeSectionTypeMusicCharts: {
+            SCPlaylistModel *pl = self.feed.topLists[indexPath.item];
+            [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
             break;
         }
         case SCHomeSectionTypeFavoriteArtists: {
