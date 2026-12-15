@@ -40,11 +40,20 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
 - (instancetype)init {
     self = [super init];
     if (self) {
+         // 创建核心并绑定根地址
+        // 将字符串转换为 NSURL
         NSURL *baseURL = [NSURL URLWithString:[SCAPIConstants baseURLString]];
+        // 创建核心会话管理器
         _sessionManager = [[AFHTTPSessionManager alloc] initWithBaseURL:baseURL];
+        
+        // 拼接参数
         _sessionManager.requestSerializer = [AFHTTPRequestSerializer serializer];
-        // 本地 Node 服务偶发慢查询，12 秒超时可在“等待响应”和“及时提示异常”间取得平衡
+        
+        
+        // 本地 Node 服务偶发慢查询，12 秒超时可在“等待响应”和“及时提示异常”间取得平衡 (系统默认是 60 秒)
         _sessionManager.requestSerializer.timeoutInterval = 12.0;
+        
+        // 将 JSON 字节流反序列化为 OC 的 NSDictionary / NSArray
         _sessionManager.responseSerializer = [AFJSONResponseSerializer serializer];
         // 部分接口或代理层可能返回 text/plain / text/html 头但内容实为 JSON，需扩充可接收 MIME 类型避免解析报错
         NSMutableSet *types = [NSMutableSet setWithSet:_sessionManager.responseSerializer.acceptableContentTypes];
