@@ -244,6 +244,7 @@
 - **涉及知识点**：AFNetworking 封装、HTTP Cookie 机制、拦截器与自动重试（防死循环的 `allowAnonRetry` 标志）、自定义 `NSErrorDomain`、主线程回调保证。
 
 #### 23. `SpotifyClone/Services/SCMusicService.h` & `.m`
+
 - **做什么的**：首页推荐、实时播放链、歌单/专辑/艺人详情、LRC 歌词、分类歌单的业务接口层。
 - **重点看什么**：
   - `+fetchHomeFeedWithCompletion:`：使用 **`dispatch_group_t`** 并发同时拉取 6 个首页接口，等全部返回后合并成 `SCHomeFeedPayload` 一次性回调！
