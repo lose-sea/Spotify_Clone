@@ -2,6 +2,22 @@
 //  SCMusicPlayerManager.m
 //  SpotifyClone
 //
+//  【AVPlayer 核心状态机与内存/并发安全实现】
+//  核心工程知识点：
+//  1. KVO 上下文指针（Context）：
+//     使用静态变量自身地址（&kSCPlayerItemStatusContext）作为 KVO context，可彻底避免父类或子类
+//     监听同名 keyPath 时发生分发冲突。
+//  2. AVPlayerItem 安全解绑（observedItem）：
+//     每次切歌都会新建 AVPlayerItem；用独立的 observedItem 强引用精确记录当前绑定了 KVO 和
+//     播完通知的对象，在下次切歌或 dealloc 时先精准移除旧监听，防止 KVO 悬挂导致崩溃。
+//  3. 周期时间观察者与循环引用防护：
+//     addPeriodicTimeObserverForInterval: 返回的 timeObserverToken 由 AVPlayer 内部持有，
+//     回调 Block 内使用 __weak/__strong 打破 self -> player -> block -> self 强引用环，
+//     并在 dealloc 中配对调用 removeTimeObserver:。
+//  4. 异步切歌竞态防护（loadToken）：
+//     用户连续快速切歌时，上一首歌的 /song/url/v1 或歌词请求可能晚于下一首歌返回；
+//     每次 loadAndPlaySong: 自增 loadToken，异步回调校验 token 不一致直接丢弃，杜绝“串音/串歌词”。
+//
 
 #import "SCMusicPlayerManager.h"
 #import "SCAudioSessionManager.h"
@@ -17,13 +33,17 @@ NSNotificationName const SCPlayerStateDidChangeNotification    = @"SCPlayerState
 NSNotificationName const SCPlayerProgressDidChangeNotification = @"SCPlayerProgressDidChangeNotification";
 NSNotificationName const SCPlayerLyricDidUpdateNotification    = @"SCPlayerLyricDidUpdateNotification";
 
+/// KVO 唯一上下文指针：通过自身静态地址区分不同的监听键路径
 static void *kSCPlayerItemStatusContext = &kSCPlayerItemStatusContext;
 static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 
 @interface SCMusicPlayerManager ()
 
+/// 底层 AVFoundation 播放器实例
 @property (nonatomic, strong) AVPlayer *player;
+/// 当前已注册 KVO（status）与播完通知的 AVPlayerItem 引用，用于切歌和销毁时精准反注册
 @property (nonatomic, strong, nullable) AVPlayerItem *observedItem;
+/// addPeriodicTimeObserverForInterval: 返回的不透明令牌，必须在 dealloc 时通过 removeTimeObserver: 释放
 @property (nonatomic, strong, nullable) id timeObserverToken;
 
 @property (nonatomic, strong, readwrite) SCPlayerQueueManager *queueManager;
@@ -36,6 +56,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 @property (nonatomic, assign, readwrite) NSTimeInterval currentTime;
 @property (nonatomic, assign, readwrite) NSTimeInterval duration;
 @property (nonatomic, assign, readwrite) BOOL isPlayingOfflineFile;
+/// 异步加载竞态防护令牌：每次切歌递增，过期请求回调比对不一致即丢弃
 @property (nonatomic, assign) NSUInteger loadToken;
 
 @end
@@ -69,11 +90,14 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 }
 
 - (void)dealloc {
+    // 1) 先移除当前 AVPlayerItem 上的 KVO 与播完通知
     [self removeObservedItem];
+    // 2) 必须成对释放周期时间观察者，否则 AVPlayer 会持续触发悬空回调
     if (self.timeObserverToken) {
         [self.player removeTimeObserver:self.timeObserverToken];
         self.timeObserverToken = nil;
     }
+    // 3) 移除对 AVPlayer.timeControlStatus 的 KVO（@try 兜底防止重复移除抛异常）
     @try {
         [self.player removeObserver:self forKeyPath:@"timeControlStatus" context:kSCPlayerTimeControlContext];
     } @catch (__unused NSException *e) {}
@@ -86,6 +110,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 
 #pragma mark - Setup
 
+/// 绑定音频会话管理器与锁屏远程命令回调（全部使用 weakSelf 打破 self -> subManager -> block -> self 闭环）
 - (void)bindSubManagers {
     __weak typeof(self) weakSelf = self;
     self.audioSessionManager.onShouldPause = ^{ [weakSelf pause]; };
@@ -101,24 +126,30 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     };
 }
 
+/// 注册 AVPlayer 播放控制状态 KVO 与 0.25 秒周期进度观察者
 - (void)setupPlayerObservers {
+    // timeControlStatus 能真实反映 AVPlayer 当前是在“出声播放”、还是“网络卡顿缓冲中(Waiting)”或“暂停”
     [self.player addObserver:self
                   forKeyPath:@"timeControlStatus"
                      options:NSKeyValueObservingOptionNew
                      context:kSCPlayerTimeControlContext];
 
     __weak typeof(self) weakSelf = self;
+    // 每 0.25s 在主队列回调一次当前进度，兼顾进度条/歌词高亮流畅度与 CPU 功耗
     CMTime interval = CMTimeMakeWithSeconds(0.25, NSEC_PER_SEC);
     self.timeObserverToken = [self.player addPeriodicTimeObserverForInterval:interval
                                                                        queue:dispatch_get_main_queue()
                                                                   usingBlock:^(CMTime time) {
+        // 先强引用 weakSelf，确保块执行期间对象不会在中途释放
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         NSTimeInterval current = CMTimeGetSeconds(time);
+        // kCMTimeIndefinite / kCMTimeInvalid 转秒后会得到 NaN 或 Inf，必须兜底清零避免进度条和 UI 异常
         if (isnan(current) || isinf(current)) current = 0;
 
         NSTimeInterval itemDuration = CMTimeGetSeconds(strongSelf.player.currentItem.duration);
         if (isnan(itemDuration) || isinf(itemDuration) || itemDuration <= 0) {
+            // 音频流尚未解析出真实 duration 时，先用歌曲接口返回的 durationMs 占位
             itemDuration = strongSelf.currentSong.durationMs / 1000.0;
         }
         strongSelf.currentTime = current;
@@ -179,6 +210,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 }
 
 - (void)playPrevious {
+    // 播放超过 3 秒按上一曲仅将当前歌曲进度归零；3 秒以内才真正切回队列上一首
     if (self.currentTime > 3.0) {
         [self seekToTime:0];
         return;
@@ -187,11 +219,14 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     if (prev) [self loadAndPlaySong:prev];
 }
 
+/// 精确跳转到指定播放时间
 - (void)seekToTime:(NSTimeInterval)seconds {
     if (!self.player.currentItem) return;
+    // 将目标时间钳制在 [0, duration] 合法区间内
     NSTimeInterval clamped = MAX(0, MIN(seconds, MAX(self.duration, 0)));
     CMTime target = CMTimeMakeWithSeconds(clamped, NSEC_PER_SEC);
     __weak typeof(self) weakSelf = self;
+    // toleranceBefore/After 均传 kCMTimeZero 以实现逐帧级精确 Seek（默认会有关键帧容差导致歌词偏移）
     [self.player seekToTime:target toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
         weakSelf.currentTime = clamped;
         [weakSelf postProgressNotification];
@@ -207,8 +242,10 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 
 #pragma mark - Loading Core
 
+/// 核心切歌与加载流程：递增令牌 -> 清理旧 Item -> 重置状态与历史 -> 查离线缓存或在线取链
 - (void)loadAndPlaySong:(nullable SCSongModel *)song {
     if (!song) return;
+    // 每次切歌递增 loadToken，并由局部常量 myToken 捕获当前请求世代号，防止慢请求覆盖新歌
     self.loadToken += 1;
     NSUInteger myToken = self.loadToken;
 
@@ -222,6 +259,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     self.state = SCPlaybackStateLoading;
     self.isPlayingOfflineFile = NO;
 
+    // 异步记录当前用户的播放历史，并先通知 UI 切换曲目信息与加载态
     [[SCLibraryManager sharedManager] recordPlaySong:song];
     [self postTrackNotification];
     [self postStateNotification];
@@ -241,6 +279,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     __weak typeof(self) weakSelf = self;
     [SCMusicService fetchPlayableURLForSongId:song.songId completion:^(NSString * _Nullable urlString, BOOL isTrial, NSTimeInterval trialEndSeconds, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
+        // 若播放器已释放，或用户在等待接口期间已经切到了另一首歌（loadToken 变更），则直接丢弃过期结果
         if (!strongSelf || strongSelf.loadToken != myToken) return;
 
         if (error || urlString.length == 0) {
@@ -250,6 +289,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
             return;
         }
 
+        // 仅在内存模型记录当次播放链接与 VIP 试听区间信息，不持久化过期 URL 到 WCDB
         song.playURL = urlString;
         song.isTrial = isTrial;
         song.trialEndSeconds = trialEndSeconds;
@@ -261,6 +301,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     }];
 }
 
+/// 构造新的 AVPlayerItem，挂载 KVO 与播完通知，并交给 AVPlayer 播放
 - (void)startAVPlayerWithURL:(NSURL *)url {
     if (!url) return;
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
@@ -274,6 +315,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     [self play];
 }
 
+/// 异步拉取当前曲目歌词（同样受 loadToken 保护，防止慢请求覆盖新歌歌词）
 - (void)fetchLyricsForSong:(SCSongModel *)song token:(NSUInteger)myToken {
     __weak typeof(self) weakSelf = self;
     [SCMusicService fetchLyricForSongId:song.songId completion:^(SCLyricModel * _Nullable lyric, NSError * _Nullable error) {
@@ -284,6 +326,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     }];
 }
 
+/// 安全解除旧 AVPlayerItem 的 KVO 与通知绑定（切歌与 dealloc 共用）
 - (void)removeObservedItem {
     if (!self.observedItem) return;
     @try {
@@ -297,9 +340,11 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 
 #pragma mark - KVO & End Notification
 
+/// 统一处理 AVPlayerItem.status 与 AVPlayer.timeControlStatus KVO 回调
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
     if (context == kSCPlayerItemStatusContext) {
         AVPlayerItem *item = (AVPlayerItem *)object;
+        // AVPlayer 的 KVO 可能在内部媒体线程触发，切回主线程校验 observedItem 并操作状态与 UI 通知
         dispatch_async(dispatch_get_main_queue(), ^{
             if (item != self.observedItem) return;
             if (item.status == AVPlayerItemStatusReadyToPlay) {
@@ -321,6 +366,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
                     self.state = SCPlaybackStatePlaying;
                     break;
                 case AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate:
+                    // 网络缓冲中切为 Loading（仅在已有曲目时有效，防止空闲态误显示菊花）
                     if (self.currentSong) self.state = SCPlaybackStateLoading;
                     break;
                 case AVPlayerTimeControlStatusPaused:
@@ -332,13 +378,16 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
             [self postStateNotification];
         });
     } else {
+        // 非本类注册的 KVO context 必须转发给 super，遵守 Cocoa KVO 规范
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
     }
 }
 
+/// 单曲播放自然结束通知回调：处理单曲循环或自动推进到队列下一首
 - (void)handleItemDidPlayToEnd:(NSNotification *)notification {
     if (notification.object != self.observedItem) return;
     if (self.queueManager.playMode == SCPlayModeRepeatOne) {
+        // 单曲循环：直接 Seek 到 0 秒并恢复播放，无需重新请求网络接口
         [self seekToTime:0];
         [self play];
         return;

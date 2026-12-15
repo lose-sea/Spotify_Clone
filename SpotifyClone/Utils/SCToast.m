@@ -3,6 +3,14 @@
 //  SpotifyClone
 //
 
+//  【架构定位】Utils 工具层 - 全局轻提示组件实现。
+//  【核心技术点】
+//  1. 线程安全：通过 [NSThread isMainThread] 判断，子线程调用时自动 dispatch_async 到主队列执行 UI 操作；
+//  2. 多 Scene 适配：遍历 UIApplication.connectedScenes 获取前景激活窗口，避免使用已废弃的 keyWindow 属性；
+//  3. 动画与内存安全：使用 tag 去重防止多条重叠；通过 CGAffineTransform 做入场位移动画避免破坏 Auto Layout 约束；
+//     通过 __weak + __strong 避免延迟销毁 Block 误操作已被替换移除的旧视图。
+//
+
 #import "SCToast.h"
 #import "SCTheme.h"
 #import <Masonry/Masonry.h>
@@ -28,11 +36,11 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
         }
     };
 
-    // 如果当前已经在主线程, 立即执行
+    // 如果当前已经在主线程, 立即执行（避免不必要的异步派发延迟一帧）
     if ([NSThread isMainThread]) {
         task();
     } else {
-        // 不在主线程,切回主线程调用,杜绝子线程修改 UI
+        // 不在主线程,切回主线程调用,杜绝子线程修改 UI 导致的崩溃或界面卡死
         dispatch_async(dispatch_get_main_queue(), task);
     }
 }
@@ -84,6 +92,7 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
     return nil;
 }
 
+/// 在主线程构建 Toast 视图、添加 Masonry 约束并驱动入场/自动淡出动画
 + (void)presentMessage:(NSString *)message inView:(UIView *)containerView {
     // 连续触发提示时先移除旧提示，防止多条 Toast 重叠堆在屏幕上
     UIView *existingToast = [containerView viewWithTag:kSCToastViewTag];
@@ -98,8 +107,9 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
     toastView.layer.shadowOffset = CGSizeMake(0, 4.0);
     toastView.layer.shadowRadius = 10.0;
     toastView.alpha = 0.0;
+    // 禁用交互穿透：Toast 仅作信息提示，不能遮挡底部 TabBar 或 MiniPlayer 的点击事件
     toastView.userInteractionEnabled = NO;
-//    toastView.layer.masksToBounds = YES;
+//    toastView.layer.masksToBounds = YES; // 注意：开启 masksToBounds 会把上面的 layer 阴影也裁剪掉
 
     UILabel *label = [[UILabel alloc] init];
     label.text = message;
@@ -117,6 +127,7 @@ static const NSTimeInterval kSCToastDuration = 2.0; // 控制显示 2 秒后消�
 
     [toastView mas_makeConstraints:^(MASConstraintMaker *make) {
         make.centerX.equalTo(containerView);
+        // 底部预留 72pt 避开 TabBar 区域，并兼容安全区（刘海屏底部 Home Indicator）
         make.bottom.equalTo(containerView.mas_safeAreaLayoutGuideBottom).offset(-72.0);
         make.left.greaterThanOrEqualTo(containerView.mas_safeAreaLayoutGuideLeft).offset(24.0);
         make.right.lessThanOrEqualTo(containerView.mas_safeAreaLayoutGuideRight).offset(-24.0);

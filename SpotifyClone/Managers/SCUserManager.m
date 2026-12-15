@@ -2,6 +2,18 @@
 //  SCUserManager.m
 //  SpotifyClone
 //
+//  【用户认证、会话恢复与多账号隔离实现】
+//  核心知识点：
+//  1. 密码安全存储（加盐哈希）：
+//     绝不直接保存明文密码；每次注册由 SCPasswordHasher 生成随机盐（salt），再与密码拼接做 SHA-256，
+//     即使本地数据库泄露也无法通过彩虹表反推用户密码。
+//  2. 会话持久化设计：
+//     NSUserDefaults 仅存储当前活跃的 userId（轻量键值），完整用户信息与业务数据全部存 WCDB，
+//     启动时异步从 WCDB 拉取后再通知 SCLibraryManager 加载对应用户的收藏索引。
+//  3. 游客模式隔离原则：
+//     游客固定使用 userId = @"guest"（isGuest = YES），与正式账号（u_<name> / user_<uuid>）完全隔离；
+//     退出登录时不删除游客记录，也不向正式账号迁移游客数据，保证各身份数据边界清晰。
+//
 
 #import "SCUserManager.h"
 #import "../Database/SCDatabaseManager.h"
@@ -10,9 +22,11 @@
 NSNotificationName const SCUserDidChangeNotification = @"SCUserDidChangeNotification";
 NSString *const SCGuestUserId = @"guest";
 NSString *const SCDemoUserId = @"u_demo_spotify";
+/// NSUserDefaults 中用于记录“上次登录 userId”的持久化 Key
 static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentUserId";
 
 @interface SCUserManager ()
+/// 内部可写当前活跃用户模型
 @property (nonatomic, strong, readwrite, nullable) SCUserModel *currentUser;
 @end
 
@@ -31,6 +45,9 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     return self.currentUser != nil;
 }
 
+#pragma mark - 会话恢复
+
+/// 启动时读取本地保存的 userId 并异步查库恢复登录态
 - (void)restoreSessionWithCompletion:(void (^)(BOOL))completion {
     NSString *savedId = [[NSUserDefaults standardUserDefaults] stringForKey:kSCCurrentUserIdDefaultsKey];
     if (savedId.length == 0) {
@@ -41,11 +58,14 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     [[SCDatabaseManager sharedManager] fetchUserById:savedId completion:^(SCUserModel * _Nullable user) {
         weakSelf.currentUser = user;
         if (user) {
+            // 通知 SCLibraryManager 等监听者按照恢复后的 userId 加载对应收藏缓存
             [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:user];
         }
         if (completion) completion(user != nil);
     }];
 }
+
+#pragma mark - 格式校验
 
 + (BOOL)isValidUsername:(NSString *)username {
     if (username.length < 3 || username.length > 20) {
@@ -65,6 +85,9 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     return [predicate evaluateWithObject:email];
 }
 
+#pragma mark - 注册与登录（用户名 / 邮箱）
+
+/// 用户名注册：统一转为小写构造 userId（u_<username>），保证大小写不敏感查重与隔离
 - (void)registerWithUsername:(NSString *)username
                     password:(NSString *)password
                        email:(nullable NSString *)email
@@ -95,6 +118,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
         SCUserModel *user = [[SCUserModel alloc] init];
         user.userId = userId;
         user.nickname = trimmedUser;
+        // 未填邮箱时生成本地占位邮箱，满足模型非空展示需求
         user.email = trimmedEmail.length > 0 ? trimmedEmail.lowercaseString : [NSString stringWithFormat:@"%@@local", trimmedUser.lowercaseString];
         user.salt = [SCPasswordHasher generateRandomSalt];
         user.passwordHash = [SCPasswordHasher hashPassword:password withSalt:user.salt];
@@ -112,6 +136,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
+/// 用户名登录：按 u_<lowercase> 查库并校验加盐哈希
 - (void)loginWithUsername:(NSString *)username
                  password:(NSString *)password
                completion:(void (^)(SCUserModel * _Nullable, NSString * _Nullable))completion {
@@ -128,6 +153,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     NSString *userId = [NSString stringWithFormat:@"u_%@", trimmedUser.lowercaseString];
     __weak typeof(self) weakSelf = self;
     [[SCDatabaseManager sharedManager] fetchUserById:userId completion:^(SCUserModel * _Nullable user) {
+        // 拦截不存在或标记为游客的记录，防止绕过密码校验
         if (!user || user.isGuest) {
             if (completion) completion(nil, @"该用户名尚未注册，请先切换到「注册」创建账号");
             return;
@@ -141,6 +167,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
+/// 邮箱注册：生成 user_<uuid> 唯一主键，取邮箱 @ 前缀作为默认昵称
 - (void)registerWithEmail:(NSString *)email
                  password:(NSString *)password
                completion:(void (^)(SCUserModel * _Nullable, NSString * _Nullable))completion {
@@ -171,6 +198,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
+/// 邮箱登录：按小写邮箱查库并校验密码哈希
 - (void)loginWithEmail:(NSString *)email
               password:(NSString *)password
             completion:(void (^)(SCUserModel * _Nullable, NSString * _Nullable))completion {
@@ -190,6 +218,9 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
+#pragma mark - 游客模式 / 演示账号 / 资料更新
+
+/// 游客登录：查询固定 SCGuestUserId(@"guest")；若历史曾进入过游客模式则直接激活并恢复其 WCDB 资产
 - (void)loginAsGuestWithCompletion:(void (^)(SCUserModel *))completion {
     __weak typeof(self) weakSelf = self;
     [[SCDatabaseManager sharedManager] fetchUserById:SCGuestUserId completion:^(SCUserModel * _Nullable existing) {
@@ -214,6 +245,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
+/// 演示账号一键登录：复用固定 SCDemoUserId，首次自动建档落盘
 - (void)loginAsDemoAccountWithCompletion:(void (^)(SCUserModel * _Nullable, NSString * _Nullable))completion {
     __weak typeof(self) weakSelf = self;
     [[SCDatabaseManager sharedManager] fetchUserById:SCDemoUserId completion:^(SCUserModel * _Nullable existing) {
@@ -242,6 +274,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
+/// 更新当前用户昵称并持久化到 WCDB
 - (void)updateNickname:(NSString *)nickname completion:(void (^)(BOOL))completion {
     if (!self.currentUser || nickname.length == 0) {
         if (completion) completion(NO);
@@ -257,12 +290,14 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
+/// 退出登录：仅清除内存态与 NSUserDefaults 登录标识，保留 WCDB 中的所有用户和游客数据
 - (void)logout {
     self.currentUser = nil;
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kSCCurrentUserIdDefaultsKey];
     [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:nil];
 }
 
+/// 统一激活用户会话：更新内存模型 -> 写入 NSUserDefaults -> 广播用户切换通知
 - (void)activateUser:(SCUserModel *)user {
     self.currentUser = user;
     [[NSUserDefaults standardUserDefaults] setObject:user.userId forKey:kSCCurrentUserIdDefaultsKey];

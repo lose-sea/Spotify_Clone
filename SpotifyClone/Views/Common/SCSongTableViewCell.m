@@ -2,6 +2,10 @@
 //  SCSongTableViewCell.m
 //  SpotifyClone
 //
+//  【实现说明】：
+//  1. SCSongTableViewCell：通过预设互斥 Masonry 约束（activate/deactivate）在复用时平滑切换「带序号 / 无序号」布局，杜绝滚动复用时重复创建约束。
+//  2. SCSongActionHelper：把分散在各页面的歌曲操作弹框（喜欢、下一首播放、加入歌单、离线下载、从歌单移除、新建歌单）收敛为一处，保证跨页面行为与提示一致。
+//
 
 #import "SCSongTableViewCell.h"
 #import "../../Utils/SCTheme.h"
@@ -14,12 +18,19 @@
 #import <SDWebImage/SDWebImage.h>
 
 @interface SCSongTableViewCell ()
+/// 可选左侧排名序号标签（indexNumber > 0 时显示）
 @property (nonatomic, strong) UILabel *indexLabel;
+/// 48pt 正方形歌曲封面
 @property (nonatomic, strong) UIImageView *coverView;
+/// 歌曲名称标签
 @property (nonatomic, strong) UILabel *titleLabel;
+/// 副标题标签（按「↓ 已下载 · VIP · 歌手 · 专辑」动态拼接）
 @property (nonatomic, strong) UILabel *subtitleLabel;
+/// 右侧「···」更多操作按钮
 @property (nonatomic, strong) UIButton *moreButton;
+/// 互斥约束 A：无序号模式时，封面左边直接对齐 contentView 左边距
 @property (nonatomic, strong) MASConstraint *coverLeftToContentConstraint;
+/// 互斥约束 B：有序号模式时，封面左边紧跟在 indexLabel 右侧
 @property (nonatomic, strong) MASConstraint *coverLeftToIndexConstraint;
 @end
 
@@ -30,6 +41,7 @@
     if (self) {
         self.backgroundColor = [UIColor clearColor];
         self.contentView.backgroundColor = [UIColor clearColor];
+        // 自定义深色选中态背景，覆盖 UITableViewCell 默认浅灰色高亮
         UIView *selBg = [[UIView alloc] init];
         selBg.backgroundColor = [SCTheme cardColor];
         self.selectedBackgroundView = selBg;
@@ -64,6 +76,7 @@
         [self.contentView addSubview:_subtitleLabel];
         [self.contentView addSubview:_moreButton];
 
+        // 【Masonry 纪律】：全部约束（包括两条互斥左约束）均只在 initWithStyle: 创建一次
         [_indexLabel mas_makeConstraints:^(MASConstraintMaker *make) {
             make.left.equalTo(self.contentView).offset(12.0);
             make.centerY.equalTo(self.contentView);
@@ -75,6 +88,7 @@
             make.centerY.equalTo(self.contentView);
             make.size.mas_equalTo(CGSizeMake(48.0, 48.0));
         }];
+        // 默认先停用有序号模式约束，避免两条左约束同时激活导致 Auto Layout 冲突
         [self.coverLeftToIndexConstraint deactivate];
 
         [_moreButton mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -95,10 +109,12 @@
     return self;
 }
 
+/// 绑定歌曲展示信息，并在复用阶段仅通过 activate/deactivate 切换互斥约束
 - (void)configureWithSong:(SCSongModel *)song index:(NSInteger)indexNumber isCurrentPlaying:(BOOL)isCurrentPlaying isOffline:(BOOL)isOffline {
     BOOL showIdx = (indexNumber > 0);
     self.indexLabel.hidden = !showIdx;
     self.indexLabel.text = showIdx ? [NSString stringWithFormat:@"%ld", (long)indexNumber] : @"";
+    // 先停用旧约束再激活新约束，确保同一时刻只有一条 left 约束生效（比 mas_remakeConstraints 更轻量高效）
     if (showIdx) {
         [self.coverLeftToContentConstraint deactivate];
         [self.coverLeftToIndexConstraint activate];
@@ -122,6 +138,7 @@
     self.coverView.tintColor = [SCTheme textMutedColor];
 }
 
+/// 转发右侧「···」按钮点击事件
 - (void)handleMoreTapped {
     if (self.onMoreTap) self.onMoreTap();
 }
@@ -132,6 +149,9 @@
 
 @implementation SCSongActionHelper
 
+/// 展示统一歌曲操作 ActionSheet
+/// @note 本方法为类方法，不持有 viewController 成员变量；但各 UIAlertAction handler 会强捕获参数 viewController/onUpdated，
+///       直到 UIAlertController 销毁时由系统释放其 actions，因此不会与 ViewController 形成永久循环引用。
 + (void)presentActionsForSong:(SCSongModel *)song
            fromViewController:(UIViewController *)viewController
           removablePlaylistId:(NSString *)removablePlaylistId
@@ -172,6 +192,7 @@
         [[SCDownloadManager sharedManager] downloadSong:song];
     }]];
 
+    // 仅在自建歌单详情页传入 removablePlaylistId 时才展示「从此歌单移除」选项
     if (removablePlaylistId.length > 0) {
         [sheet addAction:[UIAlertAction actionWithTitle:@"从此歌单移除"
                                                   style:UIAlertActionStyleDestructive
@@ -187,6 +208,9 @@
     [viewController presentViewController:sheet animated:YES completion:nil];
 }
 
+/// 异步读取当前用户的自建歌单列表后，弹出歌单选择 ActionSheet
+/// @param song 待加入歌单的歌曲
+/// @param vc 宿主控制器（注意：fetchUserPlaylistsWithCompletion 内部在后台读取 WCDB 后已切回主线程回调，可安全 present）
 + (void)presentAddSong:(SCSongModel *)song toPlaylistPickerFromVC:(UIViewController *)vc {
     [[SCLibraryManager sharedManager] fetchUserPlaylistsWithCompletion:^(NSArray<SCPlaylistModel *> *playlists) {
         UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"添加到歌单"
@@ -221,6 +245,7 @@
     }];
 }
 
+/// 弹出带文本输入框的「新建歌单」Alert，确认后调用 SCLibraryManager 持久化至当前用户的 WCDB 分区
 + (void)presentCreatePlaylistAlertFromViewController:(UIViewController *)viewController
                                           completion:(void (^)(SCPlaylistModel * _Nullable))completion {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"新建歌单"

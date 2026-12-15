@@ -2,12 +2,16 @@
 //  SCLibraryViewController.m
 //  SpotifyClone
 //
-//  严格对照用户实机截图（音乐库界面）还原：
+//  严格对照用户实机截图（音乐库界面）还原（MVC + Manager + WCDB 架构）：
+//  - 架构职责：聚合本地多源用户数据（WCDB 多账号隔离）并统一呈现为可筛选、可排序、可切换列表/网格的媒体库；
+//    不直接拼装 SQL，而是通过 SCLibraryManager 与 SCDownloadManager 并发读取 6 类数据源后再装配为 SCLibraryItem 列表。
 //  - 顶栏：头像 +「音乐库」+ 右侧「放大镜搜索」与「+ 新建歌单」
 //  - 筛选 Chip 栏：顶部筛选「歌单」与「艺人」（选中时左出圆形 ✕ 重置键，再次点击恢复全部）
 //  - 排序与视图切换栏（左：↕ 最近播放/按名称；右：⊞ 列表/双列网格切换）
 //  - 内容区：自建歌单（空歌单为深灰音符方块 +「歌单 · 用户名」）、收藏歌单、我喜欢的歌曲、已关注艺人 + 最近听的艺人（最多 5 个）
 //  - 底部快捷入口：「+ 添加艺人」「+ 添加播客」「+ 添加活动和场馆」「+ 导入你的音乐」
+//  - 关键工程要点：dispatch_group 6 路并发聚合、播放历史艺人提取去重与上限裁剪、
+//    单选 Chip 折叠交互、以及列表/网格双复用 ID（"ListCell"/"GridCell"）保障 Cell 复用时不发生 Masonry 约束冲突。
 //
 
 #import "SCLibraryViewController.h"
@@ -26,15 +30,26 @@
 #import <Masonry/Masonry.h>
 #import <SDWebImage/SDWebImage.h>
 
+/// 音乐库中从最近播放历史提取并展示的未关注艺人上限（避免历史曲目过多稀释核心歌单入口）
 static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
 
+/// 音乐库列表统一视图模型（ViewModel）：
+/// 将异构的 6 类真实数据（红心歌曲、离线下载、自建歌单、收藏歌单、关注艺人、最近听艺人）与 4 类快捷操作行
+/// 抽象为同构条目，供单一 UICollectionViewDataSource 统一渲染与点击路由
 @interface SCLibraryItem : NSObject
+/// 条目业务类型标识：liked / downloads / userPlaylist / favPlaylist / favArtist / recentArtist / addArtist / addPodcast / addEvent / importMusic
 @property (nonatomic, copy) NSString *kind; // liked / downloads / userPlaylist / favPlaylist / favArtist / recentArtist / addArtist / addPodcast / addEvent / importMusic
+/// 主标题（歌单名、艺人名或操作文案）
 @property (nonatomic, copy) NSString *title;
+/// 副标题（如「歌单 · 12 首歌曲」「艺人 · 最近常听」，快捷操作行为 nil）
 @property (nonatomic, copy) NSString *subtitle;
+/// 封面/头像远程或缩略图 URL 字符串
 @property (nonatomic, copy) NSString *imageURL;
+/// 封面是否裁切为正圆形（艺人头像及「添加艺人」入口为 YES，歌单与功能入口为圆角方形）
 @property (nonatomic, assign) BOOL isCircle;
+/// 是否为底部「+」快捷操作行（渲染为深灰底加号占位图标）
 @property (nonatomic, assign) BOOL isActionRow;
+/// 透传原始业务模型（SCPlaylistModel / SCFavoriteRecord / SCArtistModel），用于点击跳转详情页时免二次查库
 @property (nonatomic, strong, nullable) id payload;
 @end
 
@@ -43,22 +58,33 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
 
 @interface SCLibraryViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
 
+/// 左上角用户头像按钮（显示首字母，点击触发 onAvatarTap 呼出左侧抽屉）
 @property (nonatomic, strong) UIButton *avatarButton;
+/// 筛选激活时出现在最左侧的圆形 ✕ 重置按钮（默认隐藏，借助 UIStackView 自动折叠占位）
 @property (nonatomic, strong) UIButton *resetChipButton;
+/// 顶部筛选胶囊按钮数组（下标 0=歌单，1=艺人）
 @property (nonatomic, strong) NSArray<UIButton *> *chipButtons;
+/// 当前选中的筛选下标（哨兵值 -1 表示未筛选/全部，0=歌单，1=艺人）
 @property (nonatomic, assign) NSInteger selectedChip; // -1:全部 0:歌单 1:艺人
+/// 排序切换按钮（切换「最近播放」与「按名称」本地排序）
 @property (nonatomic, strong) UIButton *sortButton;
+/// 布局模式切换按钮（在单列列表与双列网格之间切换）
 @property (nonatomic, strong) UIButton *layoutToggleButton;
+/// 是否开启按标题本地化字典序排序（NO 为默认聚合顺序/最近播放顺序）
 @property (nonatomic, assign) BOOL sortByName;
+/// 当前是否为双列网格模式（YES=双列网格，NO=单列列表）
 @property (nonatomic, assign) BOOL isGridMode;
 
+/// 音乐库主内容列表（采用 UICollectionViewFlowLayout + sizeForItemAtIndexPath 动态计算单列/双列尺寸）
 @property (nonatomic, strong) UICollectionView *collectionView;
+/// 当前过滤、排序并装配完成的展示条目快照（使用 copy 保证数据不可变）
 @property (nonatomic, copy) NSArray<SCLibraryItem *> *displayItems;
 
 @end
 
 @implementation SCLibraryViewController
 
+/// 控制器初始化：设置默认筛选态为全部（-1），搭建顶部栏与列表，注册跨模块数据同步通知
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [SCTheme backgroundColor];
@@ -69,6 +95,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     [self refreshAvatar];
     [self reloadLibrary];
 
+    // 监听账号切换、曲库收藏/歌单变更、切歌（更新最近播放艺人）以及离线下载进度变更
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(refreshAvatar) name:SCUserDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(reloadLibrary) name:SCLibraryDidChangeNotification object:nil];
@@ -76,19 +103,24 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     [nc addObserver:self selector:@selector(reloadLibrary) name:SCDownloadDidUpdateNotification object:nil];
 }
 
+/// 每次页面即将可见时重新聚合一次本地数据，确保从详情页返回或 Tab 切换时计数与排序实时最新
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self reloadLibrary];
 }
 
+/// 销毁时移除全部通知监听，防止野指针或无效回调
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 
+/// 根据当前账号（游客 / 正式用户）更新左上角头像字母与区分色
 - (void)refreshAvatar {
     SCUserModel *u = [SCUserManager sharedManager].currentUser;
     [self.avatarButton setTitle:(u ? [u avatarInitial] : @"G") forState:UIControlStateNormal];
     self.avatarButton.backgroundColor = u.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
 }
 
+/// 搭建三段式固定顶栏：1) 头像与操作按钮栏  2) 筛选 Chip 滚动栏  3) 分割线与排序/视图切换栏
+/// @note 所有视图与 Masonry 约束均在此一次性创建完成
 - (void)setupHeaderAndToolbar {
     // 1. 顶部栏（头像 + 音乐库 + 搜索 + 加号）
     _avatarButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -236,6 +268,9 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     }];
 }
 
+/// 初始化音乐库主 UICollectionView
+/// @note 关键工程纪律：分别为单列模式注册 "ListCell"、双列网格注册 "GridCell" 两套独立复用标识，
+///       因为两种布局下子视图的 Masonry 约束截然不同，隔离复用池可彻底杜绝切换视图模式时的约束冲突
 - (void)setupCollectionView {
     UICollectionViewFlowLayout *layout = [[UICollectionViewFlowLayout alloc] init];
     layout.minimumLineSpacing = 12.0;
@@ -245,6 +280,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     _collectionView.backgroundColor = [SCTheme backgroundColor];
     _collectionView.dataSource = self;
     _collectionView.delegate = self;
+    // 左右留白交由 contentInset 统一控制，底部预留 MiniPlayer 悬浮条空间
     _collectionView.contentInset = UIEdgeInsetsMake(6.0, SCMarginHorizontal, SCMiniPlayerHeight + 34.0, SCMarginHorizontal);
     [_collectionView registerClass:[UICollectionViewCell class] forCellWithReuseIdentifier:@"ListCell"];
     [_collectionView registerClass:[UICollectionViewCell class] forCellWithReuseIdentifier:@"GridCell"];
@@ -256,6 +292,9 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     }];
 }
 
+/// 使用 dispatch_group 并发聚合 6 类本地用户数据源，汇总后在主线程过滤、去重、排序并刷新列表
+/// @note 6 路数据源（均按当前 userId 在 WCDB 中隔离查询）：
+///       1) 红心歌曲  2) 自建歌单  3) 收藏歌单  4) 已关注艺人  5) 最近 40 条播放历史  6) 离线下载歌曲
 - (void)reloadLibrary {
     dispatch_group_t group = dispatch_group_create();
     __block NSArray<SCSongModel *> *likedSongs = @[];
@@ -322,6 +361,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
 
         // 2. 艺人类（已关注艺人 + 最近听过的艺人，最近听的艺人最多显示 5 个并自动去重）
         if (showAll || weakSelf.selectedChip == 1) {
+            // 同时记录 targetId 与小写艺人名作为双重去重键，兼容历史记录缺失 artistId 的情况
             NSMutableSet<NSString *> *seenArtistKeys = [NSMutableSet set];
             for (SCFavoriteRecord *rec in favArtists) {
                 SCLibraryItem *it = [[SCLibraryItem alloc] init];
@@ -341,6 +381,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
                 if (recentArtistCount >= kSCMaxRecentArtistsInLibrary) break;
                 NSString *artistName = song.artistName;
                 if (artistName.length == 0) continue;
+                // 合唱曲目形如 "艺人A / 艺人B"，截取主艺人名称并去除首尾空白
                 NSString *primaryName = [[artistName componentsSeparatedByString:@"/"] firstObject] ?: artistName;
                 primaryName = [primaryName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
                 if (primaryName.length == 0) continue;
@@ -370,6 +411,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
             }
         }
 
+        // 若用户切换为「按名称」排序，仅对媒体内容项做 localizedCompare 排序（底部快捷入口始终固定沉底）
         if (weakSelf.sortByName) {
             [contentItems sortUsingComparator:^NSComparisonResult(SCLibraryItem *a, SCLibraryItem *b) {
                 return [a.title localizedCompare:b.title];
@@ -412,12 +454,15 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
 
 #pragma mark - Actions
 
+/// 点击左上角头像，通知外层宿主打开左侧抽屉
 - (void)handleAvatarTap { if (self.onAvatarTap) self.onAvatarTap(); }
 
+/// 点击顶部放大镜按钮，直接切换至 Tab 1「搜索」页
 - (void)handleJumpToSearch {
     self.tabBarController.selectedIndex = 1;
 }
 
+/// 点击顶部「+」按钮：弹出新建歌单弹窗，创建成功后刷新列表并直接推进新歌单详情页
 - (void)handleCreatePlaylist {
     __weak typeof(self) weakSelf = self;
     [SCSongActionHelper presentCreatePlaylistAlertFromViewController:self completion:^(SCPlaylistModel * _Nullable created) {
@@ -429,18 +474,22 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     }];
 }
 
+/// 点击筛选胶囊：再次点击已选中的胶囊等价于取消筛选（回到哨兵值 -1 全部）
 - (void)handleChipTap:(UIButton *)sender {
     self.selectedChip = (self.selectedChip == sender.tag) ? -1 : sender.tag;
     [self updateChipStyles];
     [self reloadLibrary];
 }
 
+/// 点击左侧圆形 ✕ 重置按钮：恢复全部视图
 - (void)handleResetChip {
     self.selectedChip = -1;
     [self updateChipStyles];
     [self reloadLibrary];
 }
 
+/// 同步筛选胶囊视觉状态：
+/// 选中某筛选后，左侧 ✕ 按钮显示，未选中的其它胶囊自动 hidden（UIStackView 自动收拢空间），选中胶囊转为品牌绿
 - (void)updateChipStyles {
     BOOL hasFilter = (self.selectedChip != -1);
     self.resetChipButton.hidden = !hasFilter;
@@ -452,12 +501,14 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     }
 }
 
+/// 切换排序方式（「最近播放」↔「按名称」）并重新聚合列表
 - (void)handleToggleSort {
     self.sortByName = !self.sortByName;
     [self.sortButton setTitle:(self.sortByName ? @"  按名称" : @"  最近播放") forState:UIControlStateNormal];
     [self reloadLibrary];
 }
 
+/// 切换内容区排版模式（单列列表 ↔ 双列网格），更新切换图标并刷新 collectionView 以切换 ReuseIdentifier
 - (void)handleToggleLayoutMode {
     self.isGridMode = !self.isGridMode;
     NSString *icon = self.isGridMode ? @"list.bullet" : @"square.grid.2x2";
@@ -465,6 +516,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     [self.collectionView reloadData];
 }
 
+/// 弹出深色主题适配的原生提示弹窗（用于暂未支持的功能入口）
 - (void)presentFrostedAlertWithTitle:(NSString *)title message:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
                                                                    message:message
@@ -476,19 +528,27 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
 
 #pragma mark - UICollectionView
 
+/// 返回当前筛选/排序后的展示条目总数
 - (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
     return (NSInteger)self.displayItems.count;
 }
 
+/// 根据 isGridMode 动态计算单列行高（68pt）或双列等宽网格卡片尺寸（正方形封面 + 46pt 文本区）
 - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)collectionViewLayout sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
     CGFloat contentW = CGRectGetWidth(collectionView.bounds) - SCMarginHorizontal * 2;
     if (self.isGridMode) {
+        // 使用 floor 向下取整防止浮点误差导致两列总宽超出 1pt 而被迫换行成单列
         CGFloat colW = floor((contentW - 12.0) * 0.5);
         return CGSizeMake(colW, colW + 46.0);
     }
     return CGSizeMake(contentW, 68.0);
 }
 
+/// 组装或复用音乐库 Cell：
+/// @note 严格遵循 Cell 复用与 Masonry 约束核心原则：
+///       1. 列表模式（"ListCell"）与网格模式（"GridCell"）使用两套独立 ReuseIdentifier，避免不同模式的布局约束互相污染；
+///       2. 子视图创建与 mas_makeConstraints 仅在首次初始化（if (!iv)）时执行一次，绝不在复用阶段重复添加约束；
+///       3. 每次出队后均在 if (!iv) 之外完整重置文本、对齐方式、圆角、背景色与图片，彻底消除复用脏数据残留。
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
     SCLibraryItem *item = self.displayItems[indexPath.item];
     NSString *reuseId = self.isGridMode ? @"GridCell" : @"ListCell";
@@ -498,6 +558,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     UILabel *t = [cell.contentView viewWithTag:402];
     UILabel *s = [cell.contentView viewWithTag:403];
 
+    // 仅在 Cell 实例首次创建时初始化子视图并建立唯一一次 Masonry 约束
     if (!iv) {
         iv = [[UIImageView alloc] init];
         iv.tag = 401;
@@ -548,9 +609,11 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
         }
     }
 
+    // 以下属性每次复用都必须显式覆盖赋值，防止旧数据样式串行
     t.text = item.title;
     s.text = item.subtitle ?: @"";
     s.hidden = (item.subtitle.length == 0);
+    // 网格模式下圆形艺人卡标题居中对齐，符合 Spotify 原生视觉规范
     t.textAlignment = (self.isGridMode && item.isCircle) ? NSTextAlignmentCenter : NSTextAlignmentLeft;
     s.textAlignment = t.textAlignment;
 
@@ -592,6 +655,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     return cell;
 }
 
+/// 根据 SCLibraryItem.kind 路由至对应页面或交互（歌单详情 / 艺人详情 / 离线下载管理 / 搜索页 / 未支持弹窗）
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     SCLibraryItem *item = self.displayItems[indexPath.item];
     if ([item.kind isEqualToString:@"addArtist"]) {
@@ -610,6 +674,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     } else if ([item.kind isEqualToString:@"userPlaylist"]) {
         [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:item.payload] animated:YES];
     } else if ([item.kind isEqualToString:@"favPlaylist"]) {
+        // 将收藏表记录 SCFavoriteRecord 转换为歌单详情页所需的 SCPlaylistModel 载荷
         SCFavoriteRecord *rec = item.payload;
         SCPlaylistModel *pl = [[SCPlaylistModel alloc] init];
         pl.playlistId = rec.targetId;
@@ -626,6 +691,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
         [self.navigationController pushViewController:[[SCArtistDetailViewController alloc] initWithArtist:ar] animated:YES];
     } else if ([item.kind isEqualToString:@"recentArtist"]) {
         SCArtistModel *ar = item.payload;
+        // 历史歌曲自带有效的 artistId 时直达艺人详情页，缺失 ID 时跳转搜索页供用户检索
         if (ar.artistId.length > 0) {
             [self.navigationController pushViewController:[[SCArtistDetailViewController alloc] initWithArtist:ar] animated:YES];
         } else {

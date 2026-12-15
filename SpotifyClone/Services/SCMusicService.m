@@ -2,6 +2,12 @@
 //  SCMusicService.m
 //  SpotifyClone
 //
+//  核心音乐业务服务实现：
+//  - 首页多路并发聚合与有序分页拼装（dispatch_group + 槽位保序 + 线程安全同步）
+//  - 播放地址实时签名获取（防过期 URL 持久化、ATS HTTPS 自动升级、VIP 试听区间解析）
+//  - 歌单全量曲目双接口组合（解决未登录 10 首截断）、专辑与艺人三路详情聚合
+//  - LRC 歌词后台解析（避免主线程正则/字符串拆分引发卡顿）
+//
 
 #import "SCMusicService.h"
 #import "SCNetworkManager.h"
@@ -18,13 +24,19 @@
 
 @implementation SCMusicService
 
+#pragma mark - Home Feed Aggregation (dispatch_group)
+
+/// 并发拉取首页首屏 5 个数据源，并在全部返回后统一于主线程汇总回调
+/// 教学要点：
+/// 1. 每次发起异步请求前必须配对调用 dispatch_group_enter(group)，并在 success 和 failure 两条路径都保证调用 dispatch_group_leave(group)，否则 notify 永不触发。
+/// 2. 采用“部分成功容错”策略（successCount > 0 即认为可渲染），避免单一非关键模块接口波动导致整页白屏。
 + (void)fetchHomeFeedWithCompletion:(void (^)(SCHomeFeedPayload * _Nullable, NSError * _Nullable))completion {
     dispatch_group_t group = dispatch_group_create();
     SCHomeFeedPayload *payload = [[SCHomeFeedPayload alloc] init];
     __block NSError *firstError = nil;
     __block NSInteger successCount = 0;
 
-    // 1. 推荐歌单
+    // 1. 推荐歌单：一次拉取 14 条，前 6 条分配给顶部 2x3 快捷网格，其余分配给横向推荐歌单区
     dispatch_group_enter(group);
     [[SCNetworkManager sharedManager] GET:SCAPIPathPersonalized parameters:@{@"limit": @14} success:^(NSDictionary *res) {
         NSArray *list = [NSArray yy_modelArrayWithClass:[SCPlaylistModel class] json:res[@"result"]] ?: @[];
@@ -59,7 +71,7 @@
         dispatch_group_leave(group);
     }];
 
-    // 4. 新碟上架（「收录你喜爱歌曲的专辑」）
+    // 4. 新碟上架（「收录你喜爱歌曲的专辑」）：优先读取本周新碟 weekData，若为空则回退月榜 monthData
     dispatch_group_enter(group);
     [[SCNetworkManager sharedManager] GET:SCAPIPathTopAlbum parameters:@{@"limit": @10} success:^(NSDictionary *res) {
         NSArray *raw = [res[@"weekData"] isKindOfClass:[NSArray class]] && [res[@"weekData"] count] > 0 ? res[@"weekData"] : res[@"monthData"];
@@ -72,7 +84,7 @@
         dispatch_group_leave(group);
     }];
 
-    // 5. 官方榜单
+    // 5. 官方榜单（截取前 8 张榜单控制首页横向/网格密度）
     dispatch_group_enter(group);
     [[SCNetworkManager sharedManager] GET:SCAPIPathToplist parameters:nil success:^(NSDictionary *res) {
         NSArray<SCPlaylistModel *> *lists = [NSArray yy_modelArrayWithClass:[SCPlaylistModel class] json:res[@"list"]] ?: @[];
@@ -84,6 +96,7 @@
         dispatch_group_leave(group);
     }];
 
+    // 5 个并发请求全部 leave 后，在主线程统一汇总结果
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         if (successCount == 0 && firstError) {
             if (completion) completion(nil, firstError);
@@ -93,11 +106,15 @@
     });
 }
 
+#pragma mark - Home Pagination (More Sections)
+
 + (void)fetchHomeMoreSectionsForPage:(NSInteger)page
                          filterIndex:(NSInteger)filterIndex
                           completion:(void (^)(NSArray<SCHomeMoreSection *> * _Nullable, BOOL, NSError * _Nullable))completion {
+    // 依据顶部 Chip 筛选条件限制最大页数与每页并发分区数（0=全部，1=音乐）
     NSInteger maxPage = 0;
     NSInteger slotCount = 0;
+    // 按页码编排各主题分区，覆盖多元曲风与卡片形态
     if (filterIndex == 0) {
         maxPage = 6;
         slotCount = 3;
@@ -114,11 +131,15 @@
     }
 
     dispatch_group_t group = dispatch_group_create();
+    // 教学要点（槽位占位保序）：
+    // 并发请求返回顺序是不确定的；预先用 [NSNull null] 占好 slotCount 个位置，
+    // 每个请求只写回属于自己的 idx 槽位，最后过滤掉 NSNull，即可保证分区渲染顺序与配置完全一致。
     NSMutableArray *slots = [NSMutableArray arrayWithCapacity:slotCount];
     for (NSInteger i = 0; i < slotCount; i++) {
         [slots addObject:[NSNull null]];
     }
     __block NSError *firstError = nil;
+    // 使用 @synchronized 对共享变量加锁，防止未来网络回调队列变动导致的多线程写入竞争
     void (^recordError)(NSError *) = ^(NSError *error) {
         if (!error) return;
         @synchronized (group) {
@@ -126,6 +147,7 @@
         }
     };
 
+    // 局部辅助 Block 1：按分类拉取热门歌单分区
     void (^loadPlaylistCat)(NSInteger, NSString *, NSString *) = ^(NSInteger idx, NSString *title, NSString *cat) {
         dispatch_group_enter(group);
         NSDictionary *params = @{@"cat": cat, @"order": @"hot", @"limit": @10};
@@ -145,6 +167,7 @@
         }];
     };
 
+    // 局部辅助 Block 2：按偏移量分页拉取热门艺人分区
     void (^loadArtists)(NSInteger, NSString *, NSInteger) = ^(NSInteger idx, NSString *title, NSInteger offset) {
         dispatch_group_enter(group);
         NSDictionary *params = @{@"limit": @10, @"offset": @(offset)};
@@ -164,6 +187,7 @@
         }];
     };
 
+    // 局部辅助 Block 3：按地区（ZH/EA/ALL）拉取新碟分区
     void (^loadAlbums)(NSInteger, NSString *, NSString *) = ^(NSInteger idx, NSString *title, NSString *area) {
         dispatch_group_enter(group);
         NSDictionary *params = @{@"area": area ?: @"ALL", @"limit": @10};
@@ -189,6 +213,7 @@
         }];
     };
 
+    // 局部辅助 Block 4：拉取官方榜单分区
     void (^loadToplists)(NSInteger, NSString *) = ^(NSInteger idx, NSString *title) {
         dispatch_group_enter(group);
         [[SCNetworkManager sharedManager] GET:SCAPIPathToplist parameters:nil success:^(NSDictionary *res) {
@@ -210,6 +235,7 @@
         }];
     };
 
+    // 按页码编排各主题分区，覆盖多元曲风与卡片形态
     if (filterIndex == 0) {
         if (page == 1) {
             loadPlaylistCat(0, @"华语金曲精选", @"华语");
@@ -253,6 +279,7 @@
     }
 
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        // 抽取所有成功填充的分区，自动跳过失败留空的 NSNull 槽位
         NSMutableArray<SCHomeMoreSection *> *result = [NSMutableArray array];
         for (id obj in slots) {
             if ([obj isKindOfClass:[SCHomeMoreSection class]]) {
@@ -268,6 +295,10 @@
     });
 }
 
+#pragma mark - Playable Song URL (/song/url/v1)
+
+/// 实时拉取单曲播放地址
+/// 架构原则：音频 CDN 链接包含时效签名，过期即失效（403），因此绝不能将此 URL 存入数据库；每次播放/下载均须实时调用本接口。
 + (void)fetchPlayableURLForSongId:(NSString *)songId
                        completion:(void (^)(NSString * _Nullable, BOOL, NSTimeInterval, NSError * _Nullable))completion {
     if (songId.length == 0) {
@@ -276,6 +307,7 @@
         return;
     }
 
+    // 附带毫秒时间戳防止命中过期缓存，level=standard 请求标准音质流
     NSDictionary *params = @{
         @"id": songId,
         @"level": @"standard",
@@ -285,8 +317,10 @@
         NSArray *data = [res[@"data"] isKindOfClass:[NSArray class]] ? res[@"data"] : nil;
         NSDictionary *item = [data.firstObject isKindOfClass:[NSDictionary class]] ? data.firstObject : nil;
         NSString *rawURL = [item[@"url"] isKindOfClass:[NSString class]] ? item[@"url"] : nil;
+        // iOS ATS 要求默认走 HTTPS，将服务端可能下发的 http:// 音频地址安全升级为 https://
         NSString *httpsURL = [SCURLHelper httpsURLStringFromString:rawURL];
 
+        // 即使接口返回 code=200，无版权或未开放试听的歌曲 url 字段也可能为 null/空字符串
         if (httpsURL.length == 0) {
             NSError *noAuth = [NSError errorWithDomain:SCNetworkErrorDomain
                                                   code:403
@@ -295,6 +329,7 @@
             return;
         }
 
+        // 若存在 freeTrialInfo 字典，说明该音频为 VIP 30 秒试听片段，记录试听结束秒数供播放器展示「试听版」标识
         NSDictionary *trialInfo = [item[@"freeTrialInfo"] isKindOfClass:[NSDictionary class]] ? item[@"freeTrialInfo"] : nil;
         BOOL isTrial = (trialInfo != nil);
         NSTimeInterval trialEnd = isTrial ? [trialInfo[@"end"] doubleValue] : 0;
@@ -304,6 +339,11 @@
     }];
 }
 
+#pragma mark - Playlist Detail & Tracks (/playlist/detail + /playlist/track/all)
+
+/// 双接口并发获取歌单详情与曲目：
+/// 网易云 /playlist/detail 在未登录状态下常只返回前 10 首 tracks；
+/// 因此拆出专门的 /playlist/track/all 并发拉取最多 50 首完整曲目，彻底规避未登录截断问题。
 + (void)fetchPlaylistDetailWithId:(NSString *)playlistId
                        completion:(void (^)(SCPlaylistModel * _Nullable, NSArray<SCSongModel *> * _Nullable, NSError * _Nullable))completion {
     dispatch_group_t group = dispatch_group_create();
@@ -311,6 +351,7 @@
     __block NSArray<SCSongModel *> *songs = nil;
     __block NSError *lastError = nil;
 
+    // 路 1：获取歌单头部信息（标题、封面、简介、创建者等）
     dispatch_group_enter(group);
     [[SCNetworkManager sharedManager] GET:SCAPIPathPlaylistDetail parameters:@{@"id": playlistId} success:^(NSDictionary *res) {
         playlist = [SCPlaylistModel yy_modelWithDictionary:res[@"playlist"]];
@@ -320,6 +361,7 @@
         dispatch_group_leave(group);
     }];
 
+    // 路 2：获取歌单曲目列表（规避 /playlist/detail 10 首截断）
     dispatch_group_enter(group);
     [self fetchPlaylistTracksWithId:playlistId limit:50 offset:0 completion:^(NSArray<SCSongModel *> * _Nullable list, NSError * _Nullable error) {
         songs = list;
@@ -349,6 +391,8 @@
     }];
 }
 
+#pragma mark - Album Detail (/album)
+
 + (void)fetchAlbumDetailWithId:(NSString *)albumId
                     completion:(void (^)(SCAlbumModel * _Nullable, NSArray<SCSongModel *> * _Nullable, NSError * _Nullable))completion {
     [[SCNetworkManager sharedManager] GET:SCAPIPathAlbum parameters:@{@"id": albumId} success:^(NSDictionary *res) {
@@ -366,6 +410,12 @@
     }];
 }
 
+#pragma mark - Artist Detail (3-Way Concurrent Aggregation)
+
+/// 三路并发聚合艺人主页数据：
+/// 1. /artists：艺人核心资料 + 热门单曲（主数据源，决定页面能否展示）
+/// 2. /artist/album：艺人专辑列表（次要数据源，失败时静默降级为空数组）
+/// 3. /artist/desc：艺人详细简介（次要数据源，失败时静默降级为空字符串）
 + (void)fetchArtistDetailWithId:(NSString *)artistId
                      completion:(void (^)(SCArtistModel * _Nullable, NSArray<SCSongModel *> * _Nullable, NSArray<SCAlbumModel *> * _Nullable, NSString * _Nullable, NSError * _Nullable))completion {
     dispatch_group_t group = dispatch_group_create();
@@ -375,6 +425,7 @@
     __block NSString *descText = @"";
     __block NSError *firstErr = nil;
 
+    // 路 1：艺人信息与热门歌曲
     dispatch_group_enter(group);
     [[SCNetworkManager sharedManager] GET:SCAPIPathArtists parameters:@{@"id": artistId} success:^(NSDictionary *res) {
         artist = [SCArtistModel yy_modelWithDictionary:res[@"artist"]];
@@ -385,14 +436,17 @@
         dispatch_group_leave(group);
     }];
 
+    // 路 2：艺人专辑列表（限前 12 张）
     dispatch_group_enter(group);
     [[SCNetworkManager sharedManager] GET:SCAPIPathArtistAlbum parameters:@{@"id": artistId, @"limit": @12, @"offset": @0} success:^(NSDictionary *res) {
         albums = [NSArray yy_modelArrayWithClass:[SCAlbumModel class] json:res[@"hotAlbums"]] ?: @[];
         dispatch_group_leave(group);
     } failure:^(NSError *error) {
+        // 专辑列表失败不阻塞主信息展示
         dispatch_group_leave(group);
     }];
 
+    // 路 3：艺人详尽简介
     dispatch_group_enter(group);
     [[SCNetworkManager sharedManager] GET:SCAPIPathArtistDesc parameters:@{@"id": artistId} success:^(NSDictionary *res) {
         if ([res[@"briefDesc"] isKindOfClass:[NSString class]]) {
@@ -400,6 +454,7 @@
         }
         dispatch_group_leave(group);
     } failure:^(NSError *error) {
+        // 简介失败不阻塞主信息展示
         dispatch_group_leave(group);
     }];
 
@@ -412,11 +467,14 @@
     });
 }
 
+#pragma mark - Lyrics (/lyric)
+
 + (void)fetchLyricForSongId:(NSString *)songId
                  completion:(void (^)(SCLyricModel * _Nullable, NSError * _Nullable))completion {
     [[SCNetworkManager sharedManager] GET:SCAPIPathLyric parameters:@{@"id": songId} success:^(NSDictionary *res) {
         NSString *lrc = [res[@"lrc"] isKindOfClass:[NSDictionary class]] ? res[@"lrc"][@"lyric"] : nil;
         NSString *tlyric = [res[@"tlyric"] isKindOfClass:[NSDictionary class]] ? res[@"tlyric"][@"lyric"] : nil;
+        // LRC 正则匹配与时间轴排序属于文本密集计算，切到用户发起高优先级后台队列解析后再回主线程渲染，避免主线程掉帧
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             SCLyricModel *model = [SCLyricParser parseWithSongId:songId lrcText:lrc translatedLrcText:tlyric];
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -428,6 +486,8 @@
     }];
 }
 
+#pragma mark - Browse Categories
+
 + (void)fetchBrowseCategoriesWithCompletion:(void (^)(NSArray<NSString *> * _Nullable, NSError * _Nullable))completion {
     [[SCNetworkManager sharedManager] GET:SCAPIPathPlaylistCatlist parameters:nil success:^(NSDictionary *res) {
         NSArray *subs = [res[@"sub"] isKindOfClass:[NSArray class]] ? res[@"sub"] : @[];
@@ -435,6 +495,7 @@
         for (NSDictionary *sub in subs) {
             if ([sub[@"name"] isKindOfClass:[NSString class]]) {
                 [names addObject:sub[@"name"]];
+                // 截取前 16 个分类以匹配搜索页 2 列彩色浏览网格数量
                 if (names.count >= 16) break;
             }
         }

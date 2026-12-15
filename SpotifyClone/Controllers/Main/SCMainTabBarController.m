@@ -2,6 +2,13 @@
 //  SCMainTabBarController.m
 //  SpotifyClone
 //
+//  【架构定位】MVC - Controller 层（主界面 5-Tab 容器实现）
+//  【核心技术点】
+//  1. iOS 15+ UITabBarAppearance（同时配置 standardAppearance 与 scrollEdgeAppearance 防透明）
+//  2. UITabBarControllerDelegate 的 shouldSelectViewController: 拦截第 5 个「创建(+)」Tab
+//  3. 悬浮卡片 SCCreateSheetView 弹出期间，TabBar 右端覆盖白底黑 × 圆形关闭按钮并附带缩放旋转动画
+//  4. 常驻 SCMiniPlayerView 锚定在 self.tabBar.mas_top 上方，实现跨 Tab 无缝悬浮播放控制
+//
 
 #import "SCMainTabBarController.h"
 #import "SCPremiumPlaceholderViewController.h"
@@ -18,9 +25,13 @@
 
 @interface SCMainTabBarController () <UITabBarControllerDelegate>
 
+/// 全局常驻底部悬浮迷你播放器（位于 TabBar 正上方 6pt，不随子 Tab 切换销毁）
 @property (nonatomic, strong) SCMiniPlayerView *miniPlayerView;
+/// 当前展示中的创建浮层（使用 weak 修饰，浮层添加到 self.view 后由视图树持有并在 dismiss 时自行移除，避免循环引用）
 @property (nonatomic, weak, nullable) SCCreateSheetView *activeCreateSheet;
+/// 覆盖在 TabBar 第 5 格位置上的遮罩容器，用于在弹出创建菜单时遮住原「创建(+)」图标
 @property (nonatomic, strong, nullable) UIView *createCloseOverlay;
+/// 遮罩容器内的白底黑 × 圆形关闭按钮
 @property (nonatomic, strong, nullable) UIButton *createCloseButton;
 
 @end
@@ -29,12 +40,14 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    // 成为自身 delegate 以拦截第 5 个「创建(+)」Tab 的选中事件
     self.delegate = self;
     [self configureDarkTabBar];
     [self setupChildTabs];
     [self setupMiniPlayer];
 }
 
+/// 配置深色不透明 TabBar 外观（iOS 15+ 需同时设置 standardAppearance 与 scrollEdgeAppearance）
 - (void)configureDarkTabBar {
     UITabBarAppearance *appearance = [[UITabBarAppearance alloc] init];
     [appearance configureWithOpaqueBackground];
@@ -48,11 +61,14 @@
     appearance.stackedLayoutAppearance.selected.titleTextAttributes = @{NSForegroundColorAttributeName: selected};
 
     self.tabBar.standardAppearance = appearance;
+    // scrollEdgeAppearance 确保列表滚动到底部边缘时 TabBar 仍保持深色不透明质感而非系统默认透明
     self.tabBar.scrollEdgeAppearance = appearance;
     self.tabBar.tintColor = selected;
 }
 
+/// 初始化 5 个 Tab 子控制器并统一注入左上角头像打开抽屉的回调
 - (void)setupChildTabs {
+    // 使用 weakSelf 打破 self -> viewControllers -> childVC -> openDrawer -> self 的引用环
     __weak typeof(self) weakSelf = self;
     dispatch_block_t openDrawer = ^{
         if (weakSelf.onRequestOpenDrawer) weakSelf.onRequestOpenDrawer();
@@ -69,6 +85,7 @@
 
     SCPremiumPlaceholderViewController *premiumVC = [[SCPremiumPlaceholderViewController alloc] init];
     premiumVC.onAvatarTap = openDrawer;
+    // 第 5 个 Tab 仅作 TabBar 占位按钮使用，点击会被 shouldSelectViewController: 拦截，永远不会真正展示该页面
     UIViewController *createDummyVC = [[UIViewController alloc] init];
 
     self.viewControllers = @[
@@ -80,6 +97,7 @@
     ];
 }
 
+/// 包装子控制器为 UINavigationController，并隐藏系统原生导航栏以使用各页面自定义 Spotify 顶栏
 - (UINavigationController *)wrapNav:(UIViewController *)vc title:(NSString *)title icon:(NSString *)icon selectedIcon:(NSString *)selectedIcon {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     nav.navigationBarHidden = YES;
@@ -89,6 +107,7 @@
     return nav;
 }
 
+/// 在 UITabBarController.view 上创建并约束悬浮迷你播放器，点击弹出完整播放器弹窗
 - (void)setupMiniPlayer {
     _miniPlayerView = [[SCMiniPlayerView alloc] init];
     __weak typeof(self) weakSelf = self;
@@ -97,6 +116,7 @@
         fullVC.modalPresentationStyle = UIModalPresentationPageSheet;
         [weakSelf presentViewController:fullVC animated:YES completion:nil];
     };
+    // 直接添加到 TabBarController 根视图而非某个子页面，从而跨 Tab 切换始终常驻显示
     [self.view addSubview:_miniPlayerView];
 
     [_miniPlayerView mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -107,6 +127,7 @@
     }];
 }
 
+/// 将指定二级页面推入当前正在激活的 Tab 导航栈中
 - (void)pushViewControllerInActiveTab:(UIViewController *)viewController {
     if ([self.selectedViewController isKindOfClass:[UINavigationController class]]) {
         [(UINavigationController *)self.selectedViewController pushViewController:viewController animated:YES];
@@ -115,6 +136,8 @@
 
 #pragma mark - UITabBarControllerDelegate (拦截第 5 个「创建(+)」Tab)
 
+/// 拦截 Tab 切换：第 5 个「创建(+)」Tab（下标 4）返回 NO 不切页，改为原地弹出/收起悬浮菜单；
+/// 点击其他 4 个 Tab 时若创建浮层正处于打开状态，先自动关闭浮层再正常切换页面。
 - (BOOL)tabBarController:(UITabBarController *)tabBarController shouldSelectViewController:(UIViewController *)viewController {
     NSUInteger idx = [self.viewControllers indexOfObject:viewController];
     if (idx == 4) {
@@ -127,6 +150,7 @@
     return YES;
 }
 
+/// 切换「创建」悬浮卡片的展示与收起状态
 - (void)toggleCreateSheet {
     if (self.activeCreateSheet) {
         [self.activeCreateSheet dismiss];
@@ -150,6 +174,7 @@
         [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
         [weakSelf presentViewController:alert animated:YES completion:nil];
     };
+    // 浮层无论是点击空白背景、选项还是关闭按钮收起，均通过 onDismiss 同步还原 TabBar 关闭按钮状态
     sheet.onDismiss = ^{
         [weakSelf setCreateTabCloseButtonVisible:NO];
     };
@@ -160,6 +185,7 @@
 }
 
 /// 第 5 个「创建(+)」Tab 在弹出菜单时平滑切换为白底黑 × 圆形关闭按钮（1:1 复刻实机截图）
+/// @param visible YES 表示覆盖 TabBar 第 5 格并动画变形为白底黑 ×；NO 表示淡出并恢复原「创建(+)」图标
 - (void)setCreateTabCloseButtonVisible:(BOOL)visible {
     if (visible) {
         if (!self.createCloseOverlay) {
@@ -177,6 +203,7 @@
             [closeBtn addTarget:self action:@selector(handleCloseCreateSheet) forControlEvents:UIControlEventTouchUpInside];
             [mask addSubview:closeBtn];
 
+            // 5 个等宽 Tab 中第 5 个恰好占据 TabBar 最右侧 20%（multipliedBy(0.2)）区域
             [mask mas_makeConstraints:^(MASConstraintMaker *make) {
                 make.top.equalTo(self.tabBar.mas_top);
                 make.right.equalTo(self.tabBar.mas_right);
@@ -191,11 +218,13 @@
 
             self.createCloseOverlay = mask;
             self.createCloseButton = closeBtn;
+            // 懒加载首次创建后立即强制 layoutIfNeeded，避免后续缩放/旋转动画连带把 frame 从 (0,0) 拉开
             [self.view layoutIfNeeded];
         }
 
         [self.view bringSubviewToFront:self.createCloseOverlay];
         self.createCloseOverlay.hidden = NO;
+        // 初始态设为缩小 0.65 倍 + 逆时针旋转 45°（视觉上接近 + 号），弹簧动画回到正常 × 形态
         self.createCloseButton.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.65, 0.65),
                                                                    CGAffineTransformMakeRotation(-M_PI_4));
         [UIView animateWithDuration:0.24
@@ -213,6 +242,7 @@
             self.createCloseButton.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.65, 0.65),
                                                                        CGAffineTransformMakeRotation(-M_PI_4));
         } completion:^(BOOL finished) {
+            // 仅当确实没有新打开的浮层时才隐藏，防止用户快速连点造成状态竞态
             if (!self.activeCreateSheet) {
                 self.createCloseOverlay.hidden = YES;
             }
@@ -220,6 +250,7 @@
     }
 }
 
+/// 点击白底黑 × 按钮手动关闭当前创建浮层
 - (void)handleCloseCreateSheet {
     [self.activeCreateSheet dismiss];
 }

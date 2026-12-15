@@ -2,6 +2,14 @@
 //  SCFullPlayerViewController.m
 //  SpotifyClone
 //
+//  架构层级：MVC - Controller 层（完整播放器视图控制器）。
+//  核心职责：
+//  1. 构建可纵向滚动的全屏播放器 UI（Masonry 一次性约束布局 + CAGradientLayer 全屏背景渐变）。
+//  2. 在封面图异步下载完成后，通过 SCTheme 提取封面主色并动态刷新背景渐变层与歌词预览卡片色调。
+//  3. 监听 SCMusicPlayerManager 与 SCLibraryManager 的广播通知，驱动播控按钮、收藏状态、试听/离线徽标与歌词预览同步。
+//  4. 通过 isDraggingSlider 状态锁隔离用户拖动 UISlider 与 AVPlayer 周期性进度回调，避免进度条抖动回弹。
+//  5. 提供队列弹窗（SCPlayQueueViewController）与全屏歌词页（SCLyricViewController）跳转入口。
+//
 
 #import "SCFullPlayerViewController.h"
 #import "SCLyricViewController.h"
@@ -18,30 +26,52 @@
 
 @interface SCFullPlayerViewController ()
 
+/// 全屏底层渐变图层，颜色随当前歌曲封面主色动态切换；因为是 CALayer，不会参与 Auto Layout，需在 viewDidLayoutSubviews 中同步 frame。
 @property (nonatomic, strong) CAGradientLayer *bgGradientLayer;
+/// 主体纵向滚动容器，保证在较矮屏幕及下方展开歌词卡片时仍可完整滑动浏览。
 @property (nonatomic, strong) UIScrollView *scrollView;
+/// 顶栏来源前缀（如“播放自“专辑””或“正在播放”）。
 @property (nonatomic, strong) UILabel *sourcePrefixLabel;
+/// 顶栏来源主标题（专辑名、歌手名或默认应用名）。
 @property (nonatomic, strong) UILabel *sourceLabel;
+/// 歌曲高清封面视图（640px 尺寸）。
 @property (nonatomic, strong) UIImageView *coverView;
+/// 底部「歌词预览」圆角卡片容器，背景色同样随封面主色动态取色。
 @property (nonatomic, strong) UIView *lyricCardView;
+/// 封面正下方的单行实时滚动歌词预览标签。
 @property (nonatomic, strong) UILabel *liveLineLabel;
+/// 歌曲主标题标签。
 @property (nonatomic, strong) UILabel *titleLabel;
+/// 歌手副标题标签。
 @property (nonatomic, strong) UILabel *artistLabel;
+/// 状态徽标（展示“离线音频本地播放”或“VIP 试听版（XX 秒）”提示）。
 @property (nonatomic, strong) UILabel *badgeLabel;
+/// 红心/对勾收藏按钮，点击切换“我喜欢的歌曲”状态。
 @property (nonatomic, strong) UIButton *likeButton;
+/// 播放进度滑块，配合 isDraggingSlider 实现精准拖拽 Seek。
 @property (nonatomic, strong) UISlider *progressSlider;
+/// 左侧当前已播放时间标签（mm:ss）。
 @property (nonatomic, strong) UILabel *elapsedLabel;
+/// 右侧歌曲总时长标签（mm:ss）。
 @property (nonatomic, strong) UILabel *totalLabel;
+/// 随机播放开关按钮（绿/灰双态切换）。
 @property (nonatomic, strong) UIButton *shuffleButton;
+/// 中央圆形播放/暂停主按钮。
 @property (nonatomic, strong) UIButton *playPauseButton;
+/// 单曲循环开关按钮（repeat / repeat.1 图标与绿/灰双态切换）。
 @property (nonatomic, strong) UIButton *repeatButton;
+/// 歌词预览卡片内的多行歌词摘要标签（最多展示当前行起连续 4 行）。
 @property (nonatomic, strong) UILabel *lyricPreviewLabel;
+/// 进度条拖拽状态锁：手指按下时置 YES，松手 Seek 后置 NO，防止拖动期间被周期进度通知覆盖 slider.value 造成跳动“打架”。
 @property (nonatomic, assign) BOOL isDraggingSlider;
 
 @end
 
 @implementation SCFullPlayerViewController
 
+#pragma mark - Lifecycle
+
+/// 深色播放器页面强制使用浅色状态栏文字，保证顶部时间与电量图标在深色渐变背景上清晰可读。
 - (UIStatusBarStyle)preferredStatusBarStyle {
     return UIStatusBarStyleLightContent;
 }
@@ -55,15 +85,20 @@
     [self syncAll];
 }
 
+/// CALayer（含 CAGradientLayer）不参与 Auto Layout，必须在 viewDidLayoutSubviews 中将容器最新 bounds 赋给图层 frame，以适配不同屏幕尺寸。
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.bgGradientLayer.frame = self.view.bounds;
 }
 
+/// 控制器销毁前移除全部通知观察者，防止产生野指针崩溃。
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+#pragma mark - UI Setup
+
+/// 初始化三段式全屏背景渐变图层（默认以墨绿深色调平滑过渡至 Spotify 原生底色 #121212）。
 - (void)setupGradientBackground {
     _bgGradientLayer = [CAGradientLayer layer];
     _bgGradientLayer.colors = @[
@@ -72,9 +107,11 @@
         (id)[SCTheme backgroundColor].CGColor
     ];
     _bgGradientLayer.locations = @[@0.0, @0.55, @1.0];
+    // 插入到 layer 树最底层 index 0，确保位于 UIScrollView 及其所有子视图之后。
     [self.view.layer insertSublayer:_bgGradientLayer atIndex:0];
 }
 
+/// 搭建完整播放器的滚动容器、顶栏、封面、播控区与歌词预览卡片，并一次性声明 Masonry 约束。
 - (void)setupScrollablePlayerUI {
     _scrollView = [[UIScrollView alloc] init];
     _scrollView.showsVerticalScrollIndicator = NO;
@@ -83,6 +120,7 @@
         make.edges.equalTo(self.view);
     }];
 
+    // UIScrollView 标准单内容容器写法：edges 贴合 scrollView 决定可滚动范围（contentSize），width 锁定 scrollView 禁止横向滚动。
     UIView *content = [[UIView alloc] init];
     [_scrollView addSubview:content];
     [content mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -142,7 +180,7 @@
     _likeButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_likeButton addTarget:self action:@selector(handleLike) forControlEvents:UIControlEventTouchUpInside];
 
-    // 5. 进度条与时间
+    // 5. 进度条与时间：分别绑定 TouchDown / ValueChanged / 松手或取消三组事件，确保拖动期间平滑更新且松手才触发 Seek。
     _progressSlider = [[UISlider alloc] init];
     _progressSlider.minimumTrackTintColor = [SCTheme textPrimaryColor];
     _progressSlider.maximumTrackTintColor = [[SCTheme textPrimaryColor] colorWithAlphaComponent:0.25];
@@ -176,7 +214,7 @@
     UIButton *shareBtn = [self buildControlButton:@"square.and.arrow.up" size:20.0 action:@selector(handleShare)];
     UIButton *queueBtn = [self buildControlButton:@"list.bullet" size:20.0 action:@selector(handleQueue)];
 
-    // 8. 歌词预览圆角卡片（对照 cfab4950...jpg & 图 12）
+    // 8. 歌词预览圆角卡片（对照 cfab4950...jpg & 图 12）：整张卡片与“显示歌词”按钮均支持点击跳转全屏歌词页。
     UIView *lyricCard = [[UIView alloc] init];
     lyricCard.backgroundColor = [SCTheme colorWithHex:0x274C3A alpha:0.95];
     lyricCard.layer.cornerRadius = SCCornerRadiusLarge;
@@ -213,6 +251,7 @@
                       downloadBtn, shareBtn, queueBtn, lyricCard];
     for (UIView *v in subs) [content addSubview:v];
 
+    // Masonry 约束统一在初始化阶段创建一次，使用 safeAreaLayoutGuide 避让刘海屏与灵动岛。
     [downBtn mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(content.mas_safeAreaLayoutGuideTop).offset(8.0);
         make.left.equalTo(content).offset(16.0);
@@ -236,6 +275,7 @@
         make.top.equalTo(downBtn.mas_bottom).offset(20.0);
         make.left.equalTo(content).offset(24.0);
         make.right.equalTo(content).offset(-24.0);
+        // 宽高比 1:1 绑定，自适应不同宽度机型。
         make.height.equalTo(_coverView.mas_width);
     }];
     [_liveLineLabel mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -315,6 +355,7 @@
     [lyricCard mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(downloadBtn.mas_bottom).offset(22.0);
         make.left.right.equalTo(_coverView);
+        // 锚定 content 底部，驱动 UIScrollView 自动计算完整垂直 contentSize。
         make.bottom.equalTo(content).offset(-36.0);
     }];
     [cardHeader mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -334,6 +375,7 @@
     }];
 }
 
+/// 辅助工厂方法：创建统一风格的 SF Symbol 图标按钮并绑定点击事件。
 - (UIButton *)buildControlButton:(NSString *)icon size:(CGFloat)size action:(SEL)action {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightMedium];
@@ -343,6 +385,9 @@
     return btn;
 }
 
+#pragma mark - Notifications & Sync
+
+/// 订阅播放器切歌、播放状态、歌词更新、进度变更与本地收藏库变更通知。
 - (void)bindNotifications {
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(syncAll) name:SCPlayerTrackDidChangeNotification object:nil];
@@ -352,6 +397,7 @@
     [nc addObserver:self selector:@selector(handleProgress:) name:SCPlayerProgressDidChangeNotification object:nil];
 }
 
+/// 全量同步当前歌曲元数据、试听/离线状态徽标、封面主色渐变、收藏按钮、播放模式与歌词预览（主线程调用）。
 - (void)syncAll {
     SCMusicPlayerManager *pm = [SCMusicPlayerManager sharedManager];
     SCSongModel *song = pm.currentSong;
@@ -360,6 +406,7 @@
     self.titleLabel.text = song.name ?: @"未选择歌曲";
     self.artistLabel.text = song.artistName ?: @"";
 
+    // 状态徽标优先级：本地离线缓存秒播 > VIP 试听片段标识 > 占位空格（保持下方约束高度稳定不跳动）。
     if (pm.isPlayingOfflineFile) {
         self.badgeLabel.text = @"● 离线音频本地播放";
     } else if (song.isTrial) {
@@ -369,10 +416,12 @@
     }
 
     NSURL *coverURL = [SCURLHelper imageURLWithString:song.coverURL size:640];
+    // 使用 __weak 打破 self -> SDWebImage 异步回调 Block -> self 潜在的循环引用风险。
     __weak typeof(self) weakSelf = self;
     [self.coverView sd_setImageWithURL:coverURL
                       placeholderImage:[UIImage systemImageNamed:@"music.note"]
                              completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
+        // 提取封面图像暗调主色（无图或加载失败时回退至默认深绿），同步刷新全屏渐变背景与歌词预览卡配色。
         UIColor *dominant = [SCTheme dominantDarkTintFromImage:image fallback:[SCTheme colorWithHex:0x1E3D2F alpha:1.0]];
         weakSelf.bgGradientLayer.colors = @[
             (id)dominant.CGColor,
@@ -389,6 +438,7 @@
     UIImageSymbolConfiguration *pCfg = [UIImageSymbolConfiguration configurationWithPointSize:26.0 weight:UIImageSymbolWeightBold];
     [self.playPauseButton setImage:[UIImage systemImageNamed:(pm.isPlaying ? @"pause.fill" : @"play.fill") withConfiguration:pCfg] forState:UIControlStateNormal];
 
+    // 同步随机播放与单曲循环的高亮绿状态及图标形态。
     SCPlayMode mode = pm.queueManager.playMode;
     self.shuffleButton.tintColor = (mode == SCPlayModeShuffle) ? [SCTheme brandGreenColor] : [SCTheme textSecondaryColor];
     self.repeatButton.tintColor = (mode == SCPlayModeRepeatOne) ? [SCTheme brandGreenColor] : [SCTheme textSecondaryColor];
@@ -398,6 +448,7 @@
     [self updateLyricPreviewForTime:pm.currentTime];
 }
 
+/// 响应播放器周期性进度广播，刷新滑块位置、时间标签及歌词预览；拖拽期间跳过滑块与已播时间赋值，防止与手指滑动打架。
 - (void)handleProgress:(NSNotification *)note {
     double current = [note.userInfo[@"currentTime"] doubleValue];
     double duration = [note.userInfo[@"duration"] doubleValue];
@@ -412,6 +463,7 @@
     [self updateLyricPreviewForTime:current];
 }
 
+/// 根据当前播放秒数计算 LRC 行索引，更新封面下方的单行实时歌词与卡片内的 4 行预览摘要。
 - (void)updateLyricPreviewForTime:(NSTimeInterval)time {
     SCLyricModel *lyric = [SCMusicPlayerManager sharedManager].currentLyric;
     if (lyric.lines.count == 0) {
@@ -432,11 +484,16 @@
 
 #pragma mark - Actions
 
+/// 收起模态展示的完整播放器页。
 - (void)handleClose { [self dismissViewControllerAnimated:YES completion:nil]; }
+/// 切换当前曲目的播放/暂停状态。
 - (void)handlePlayPause { [[SCMusicPlayerManager sharedManager] togglePlayPause]; }
+/// 播放队列中的上一曲。
 - (void)handlePrev { [[SCMusicPlayerManager sharedManager] playPrevious]; }
+/// 播放队列中的下一曲。
 - (void)handleNext { [[SCMusicPlayerManager sharedManager] playNext]; }
 
+/// 在随机播放与列表顺序播放之间切换，并立即刷新按钮高亮态与 Toast 提示。
 - (void)handleToggleShuffle {
     SCPlayerQueueManager *qm = [SCMusicPlayerManager sharedManager].queueManager;
     qm.playMode = (qm.playMode == SCPlayModeShuffle) ? SCPlayModeSequential : SCPlayModeShuffle;
@@ -444,6 +501,7 @@
     [SCToast showMessage:(qm.playMode == SCPlayModeShuffle) ? @"已开启随机播放" : @"已切换顺序播放"];
 }
 
+/// 在单曲循环与列表顺序播放之间切换，并立即刷新图标与 Toast 提示。
 - (void)handleToggleRepeat {
     SCPlayerQueueManager *qm = [SCMusicPlayerManager sharedManager].queueManager;
     qm.playMode = (qm.playMode == SCPlayModeRepeatOne) ? SCPlayModeSequential : SCPlayModeRepeatOne;
@@ -451,6 +509,7 @@
     [SCToast showMessage:(qm.playMode == SCPlayModeRepeatOne) ? @"已开启单曲循环" : @"已切换列表顺序"];
 }
 
+/// 切换当前歌曲的收藏状态（异步写入 WCDB 并触发 SCLibraryDidChangeNotification 通知）。
 - (void)handleLike {
     SCSongModel *song = [SCMusicPlayerManager sharedManager].currentSong;
     if (!song) return;
@@ -459,11 +518,13 @@
     }];
 }
 
+/// 触发当前歌曲的离线音频下载任务。
 - (void)handleDownload {
     SCSongModel *song = [SCMusicPlayerManager sharedManager].currentSong;
     if (song) [[SCDownloadManager sharedManager] downloadSong:song];
 }
 
+/// 调起系统原生分享面板（UIActivityViewController）分享当前歌曲文本。
 - (void)handleShare {
     SCSongModel *song = [SCMusicPlayerManager sharedManager].currentSong;
     if (!song) return;
@@ -472,24 +533,30 @@
     [self presentViewController:shareVC animated:YES completion:nil];
 }
 
+/// 弹出歌曲更多操作菜单（加入歌单、下载等）。
 - (void)handleMore {
     SCSongModel *song = [SCMusicPlayerManager sharedManager].currentSong;
     if (song) [SCSongActionHelper presentActionsForSong:song fromViewController:self removablePlaylistId:nil onUpdated:nil];
 }
 
+/// 以默认 Sheet 弹窗形式展示当前播放队列（SCPlayQueueViewController）。
 - (void)handleQueue {
     SCPlayQueueViewController *vc = [[SCPlayQueueViewController alloc] init];
     [self presentViewController:vc animated:YES completion:nil];
 }
 
+/// 以全屏模态形式打开完整实时滚动歌词页（SCLyricViewController）。
 - (void)handleOpenFullLyric {
     SCLyricViewController *vc = [[SCLyricViewController alloc] init];
     vc.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:vc animated:YES completion:nil];
 }
 
+/// 手指按下进度条滑块时开启拖拽锁，阻断后台定时进度对滑块位置的覆盖。
 - (void)handleSliderDown { self.isDraggingSlider = YES; }
+/// 拖动滑块过程中仅预览目标时间文本，松手后再一次性 Seek 避免高频卡顿。
 - (void)handleSliderChanged { self.elapsedLabel.text = [SCURLHelper formatSeconds:self.progressSlider.value]; }
+/// 手指松开或取消拖拽时释放状态锁，并将最终选定时间提交给 AVPlayer 执行精确跳转。
 - (void)handleSliderUp {
     self.isDraggingSlider = NO;
     [[SCMusicPlayerManager sharedManager] seekToTime:self.progressSlider.value];

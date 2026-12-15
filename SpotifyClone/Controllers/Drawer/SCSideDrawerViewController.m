@@ -2,11 +2,16 @@
 //  SCSideDrawerViewController.m
 //  SpotifyClone
 //
-//  严格对照用户实机截图（侧边抽屉视图）还原：
+//  【架构定位】MVC - Controller 层（左侧滑出抽屉菜单实现）
+//  【视觉结构】严格对照用户实机截图（侧边抽屉视图）还原：
 //  - 顶部融合卡片（头像+用户名+查看个人资料 / 分割线 / + 添加账号）
 //  - 收听统计信息（附蓝色「全新」标签）、最近播放、你的更新、设置和隐私、下载内容
 //  - 圆形「活动（开启）」与「邀请好友」快捷圆标
 //  - 底部「消息 >」引导文案与「新消息」入口，最下方固定「退出登录」按钮
+//  【核心知识点】
+//  1. 底部固定栏 bottomBar + 中间 UIScrollView（关闭自动内边距调整 contentInsetAdjustmentBehavior）的经典抽屉布局
+//  2. UIControl 容器内嵌装饰性子视图时关闭 userInteractionEnabled 防止吞噬点击事件
+//  3. NSNotificationCenter 监听 SCUserDidChangeNotification 自动同步账号状态，并在 dealloc 注销
 //
 
 #import "SCSideDrawerViewController.h"
@@ -17,9 +22,13 @@
 
 @interface SCSideDrawerViewController ()
 
+/// 顶部个人资料卡片中的圆形首字母头像标签
 @property (nonatomic, strong) UILabel *avatarLabel;
+/// 中部「活动」圆环内的半透明头像标签
 @property (nonatomic, strong) UILabel *activityAvatarLabel;
+/// 用户昵称标签
 @property (nonatomic, strong) UILabel *nameLabel;
+/// 身份/个人资料副标题标签（区分游客与正式账号文案）
 @property (nonatomic, strong) UILabel *roleLabel;
 
 @end
@@ -31,14 +40,18 @@
     self.view.backgroundColor = [SCTheme surfaceElevatedColor];
     [self setupContent];
     [self refreshUserInfo];
+    // 订阅账号变更通知（登录、注册、切换、登出时自动更新抽屉头像与名称）
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshUserInfo) name:SCUserDidChangeNotification object:nil];
 }
 
+/// 销毁前注销通知观察者，避免通知中心向已释放对象发送消息
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+/// 搭建固定底部退出栏与中间可滚动个人菜单区域
 - (void)setupContent {
+    // 底部固定退出登录区域（不随菜单滚动，始终锚定安全区底边）
     UIView *bottomBar = [[UIView alloc] init];
     bottomBar.backgroundColor = [SCTheme surfaceElevatedColor];
     [self.view addSubview:bottomBar];
@@ -75,6 +88,7 @@
 
     UIScrollView *scroll = [[UIScrollView alloc] init];
     scroll.showsVerticalScrollIndicator = NO;
+    // 顶部已通过 mas_safeAreaLayoutGuideTop 显式避开状态栏/灵动岛，关闭系统自动内边距调整避免顶部出现双倍留白
     scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:scroll];
     [scroll mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -137,6 +151,7 @@
     UIView *plusCircle = [[UIView alloc] init];
     plusCircle.backgroundColor = [SCTheme colorWithHex:0x3A3A3A alpha:1.0];
     plusCircle.layer.cornerRadius = 15.0;
+    // 关闭装饰子视图交互，确保点击落在整个 UIControl 行上都能顺畅触发 TouchUpInside
     plusCircle.userInteractionEnabled = NO;
     UIImageView *plusIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]];
     plusIcon.tintColor = [SCTheme textSecondaryColor];
@@ -371,6 +386,11 @@
     }];
 }
 
+/// 工厂方法：创建侧边抽屉功能菜单行（支持可选副标题徽章与 tag 路由标识）
+/// @param iconName 左侧 SF Symbol 图标名
+/// @param title 主标题文本
+/// @param badge 可选蓝色角标副标题（如「全新」，传入 nil 则垂直居中单行布局）
+/// @param tag 用于在 handleRowTapped: 中区分具体菜单项或占位提示项
 - (UIView *)buildRowWithIcon:(NSString *)iconName title:(NSString *)title badge:(nullable NSString *)badge tag:(NSInteger)tag {
     UIControl *row = [[UIControl alloc] init];
     row.tag = tag;
@@ -424,11 +444,13 @@
     return row;
 }
 
+/// 读取 SCUserManager 当前用户并刷新头像文字、区分色及昵称/身份文案
 - (void)refreshUserInfo {
     SCUserModel *user = [SCUserManager sharedManager].currentUser;
     NSString *initial = user ? [user avatarInitial] : @"G";
     self.avatarLabel.text = initial;
     self.activityAvatarLabel.text = initial;
+    // 游客使用暖棕色调头像，正式登录用户使用品牌蓝头像，便于用户一眼识别当前身份
     UIColor *avatarColor = user.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
     self.avatarLabel.backgroundColor = avatarColor;
     self.activityAvatarLabel.backgroundColor = [avatarColor colorWithAlphaComponent:0.55];
@@ -438,10 +460,12 @@
 
 #pragma mark - Actions
 
+/// 点击顶部个人资料行
 - (void)handleProfileTap {
     if (self.onMenuAction) self.onMenuAction(SCDrawerMenuActionProfile);
 }
 
+/// 根据菜单行 tag 分发真实页面路由或弹出暂未支持 Toast 提示
 - (void)handleRowTapped:(UIControl *)sender {
     if (sender.tag == 1 && self.onMenuAction) {
         self.onMenuAction(SCDrawerMenuActionRecentPlays);
@@ -456,14 +480,17 @@
     }
 }
 
+/// 点击「添加账号」占位提示
 - (void)handleAddAccountTap {
     [SCToast showMessage:@"多账号添加暂未支持，如需更换账号请点击下方「退出登录」"];
 }
 
+/// 点击底部「退出登录」按钮，通过 onMenuAction 交由外层执行登出与切回登录页
 - (void)handleLogoutTap {
     if (self.onMenuAction) self.onMenuAction(SCDrawerMenuActionLogout);
 }
 
+/// 社交/私信占位入口统一 Toast 提示
 - (void)handleUnsupportedFeature {
     [SCToast showMessage:@"好友社交与私信功能暂未支持"];
 }

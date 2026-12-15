@@ -2,10 +2,11 @@
 //  SCArtistDetailViewController.m
 //  SpotifyClone
 //
-//  艺人详情页：
-//  - 顶部大图渐变 + 艺人名 + 紧贴艺人名下方的 3 行精简简介（点击可展开完整简介）+ 关注/播放操作行
-//  - Section 0：热门歌曲（带序号与封面）
-//  - Section 1：专辑与单曲（带 56×56 真实封面、发行年份与曲目数）
+//  艺人详情页实现：
+//  - 顶部大图渐变（Edge-to-Edge 无状态栏内边距）+ 艺人名 + 紧贴艺人名下方的 3 行精简简介（点击可展开完整简介）+ 关注/播放操作行
+//  - 采用 UITableViewStyleGrouped 阻止 Section Header 吸顶，避免悬浮返回按钮被分区标题遮挡
+//  - Section 0：热门歌曲（带序号、封面、离线标识与更多菜单）
+//  - Section 1：专辑与单曲（带 56×56 真实封面、毫秒时间戳转换的发行年份与曲目数归类）
 //
 
 #import "SCArtistDetailViewController.h"
@@ -23,13 +24,18 @@
 
 #pragma mark - 专辑与单曲行 Cell（带 56×56 真实封面 + 发行年份/类型）
 
+/// 艺人详情页「专辑与单曲」分区专用单元格
 @interface SCArtistAlbumCell : UITableViewCell
+/// 使用专辑模型填充封面、名称及「年份 · 类型 · 曲目数」元信息
 - (void)configureWithAlbum:(SCAlbumModel *)album;
 @end
 
 @implementation SCArtistAlbumCell {
+    /// 56×56 专辑方图封面
     UIImageView *_coverView;
+    /// 专辑标题
     UILabel *_titleLabel;
+    /// 发行年份、专辑类型（单曲/EP/专辑）与曲目数
     UILabel *_metaLabel;
 }
 
@@ -38,6 +44,7 @@
     if (self) {
         self.backgroundColor = [UIColor clearColor];
         self.selectionStyle = UITableViewCellSelectionStyleNone;
+        // 右侧展示系统披露箭头，提示可点击进入专辑详情页
         self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 
         _coverView = [[UIImageView alloc] init];
@@ -58,6 +65,7 @@
         [self.contentView addSubview:_titleLabel];
         [self.contentView addSubview:_metaLabel];
 
+        // Masonry 约束仅在 initWithStyle: 创建一次，严禁在 configureWithAlbum: 重复调用 mas_makeConstraints
         [_coverView mas_makeConstraints:^(MASConstraintMaker *make) {
             make.left.equalTo(self.contentView).offset(SCMarginHorizontal);
             make.centerY.equalTo(self.contentView);
@@ -84,6 +92,7 @@
 
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
     if (album.publishTime > 0) {
+        // 网易云 API 的 publishTime 为毫秒时间戳，需除以 1000.0 转换为 NSTimeInterval（秒）
         NSDate *date = [NSDate dateWithTimeIntervalSince1970:(album.publishTime / 1000.0)];
         NSCalendar *cal = [NSCalendar currentCalendar];
         NSInteger year = [cal component:NSCalendarUnitYear fromDate:date];
@@ -91,6 +100,7 @@
             [parts addObject:[NSString stringWithFormat:@"%ld", (long)year]];
         }
     }
+    // 依据曲目数量自动归类为单曲（1~3 首）、EP（4~6 首）或完整专辑
     NSString *kind = (album.songCount > 0 && album.songCount <= 3) ? @"单曲" : ((album.songCount > 3 && album.songCount <= 6) ? @"EP" : @"专辑");
     [parts addObject:kind];
     if (album.songCount > 0) {
@@ -105,22 +115,33 @@
 
 @interface SCArtistDetailViewController () <UITableViewDataSource, UITableViewDelegate>
 
+/// 当前展示的艺人模型（异步请求详情后会被更完整的数据替换）
 @property (nonatomic, strong) SCArtistModel *artist;
+/// 艺人热门歌曲列表（最多截取前 10 首）
 @property (nonatomic, copy) NSArray<SCSongModel *> *hotSongs;
+/// 艺人专辑/单曲列表
 @property (nonatomic, copy) NSArray<SCAlbumModel *> *albums;
+/// 艺人完整简介文本（用于顶部 3 行截断展示与弹窗全文阅读）
 @property (nonatomic, copy) NSString *bioText;
 
+/// 主列表（采用 UITableViewStyleGrouped 避免分区头吸顶遮挡顶部返回按钮）
 @property (nonatomic, strong) UITableView *tableView;
+/// 持有 tableHeaderView 引用，便于根据简介行数动态调整其 frame 高度
 @property (nonatomic, strong) UIView *headerContainer;
+/// 顶部 260pt 高艺人写真/头像大图
 @property (nonatomic, strong) UIImageView *heroView;
+/// 叠加于大图底部的艺人名称大字标题
 @property (nonatomic, strong) UILabel *nameLabel;
+/// 紧贴艺人名称下方的 3 行简介标签（支持点击弹出全文 Alert）
 @property (nonatomic, strong) UILabel *bioLabel;
+/// 关注/已关注切换按钮
 @property (nonatomic, strong) UIButton *followButton;
 
 @end
 
 @implementation SCArtistDetailViewController
 
+/// 初始化艺人详情页并初始化各集合属性，防止异步返回前访问为 nil
 - (instancetype)initWithArtist:(SCArtistModel *)artist {
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
@@ -137,12 +158,16 @@
     self.view.backgroundColor = [SCTheme backgroundColor];
     [self setupUI];
     [self loadArtist];
+    // 监听播放器切歌通知以同步热门歌曲行的绿色高亮状态
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadRows) name:SCPlayerTrackDidChangeNotification object:nil];
 }
 
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 - (void)reloadRows { [self.tableView reloadData]; }
 
+#pragma mark - UI 构建
+
+/// 构建沉浸式列表与悬浮返回按钮
 - (void)setupUI {
     // 使用 Grouped 样式避免分区头吸顶时与左上角返回按钮重叠
     _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
@@ -150,6 +175,7 @@
     _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     _tableView.dataSource = self;
     _tableView.delegate = self;
+    // 禁止系统自动注入顶部状态栏安全区内边距，使艺人顶部大图真正延伸至屏幕最顶端（Edge-to-Edge）
     _tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 34.0, 0);
     [_tableView registerClass:[SCSongTableViewCell class] forCellReuseIdentifier:@"SongCell"];
@@ -158,6 +184,7 @@
     [self.view addSubview:_tableView];
     [_tableView mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(self.view); }];
 
+    // 悬浮返回按钮锚定安全区顶部，确保不同刘海/灵动岛机型上均不与状态栏重叠
     UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     backBtn.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.5];
     backBtn.layer.cornerRadius = 18.0;
@@ -172,6 +199,7 @@
     }];
 }
 
+/// 构建艺人头部视图：260pt 顶部渐变大图 + 艺人名 + 3 行简介 + 关注/播放行
 - (UIView *)buildHeader {
     CGFloat w = CGRectGetWidth(UIScreen.mainScreen.bounds);
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 396.0)];
@@ -182,6 +210,7 @@
     _heroView.contentMode = UIViewContentModeScaleAspectFill;
     _heroView.clipsToBounds = YES;
     _heroView.backgroundColor = [SCTheme cardColor];
+    // 顶部大图固定高度 260pt，底部 40%~100% 透明渐变融合至主题背景色，突出白色大号艺人名
     CAGradientLayer *grad = [CAGradientLayer layer];
     grad.frame = _heroView.bounds;
     grad.colors = @[(id)[UIColor clearColor].CGColor, (id)[SCTheme backgroundColor].CGColor];
@@ -247,10 +276,12 @@
     return header;
 }
 
+/// 刷新艺人头部数据与关注态，并根据简介文本实际渲染高度动态重算 tableHeaderView 高度
 - (void)refreshHeader {
     self.nameLabel.text = self.artist.name;
     [self.heroView sd_setImageWithURL:[SCURLHelper imageURLWithString:self.artist.avatarURL size:640]];
 
+    // 将简介中的换行符压缩为空格，保证 3 行摘要紧凑排版不留大片空白
     NSString *cleanBio = [self.bioText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     cleanBio = [cleanBio stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
     self.bioLabel.text = cleanBio.length > 0 ? cleanBio : @"";
@@ -260,7 +291,7 @@
     [self.followButton setTitleColor:(followed ? [SCTheme brandGreenColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
     self.followButton.layer.borderColor = (followed ? [SCTheme brandGreenColor] : [SCTheme textMutedColor]).CGColor;
 
-    // 根据简介实际 0~3 行高度平滑调整 header 高度
+    // 根据简介实际 0~3 行高度平滑调整 header 高度（上限 54pt 约等于 13pt 字体的 3 行高度）
     CGFloat w = CGRectGetWidth(self.headerContainer.bounds) > 0 ? CGRectGetWidth(self.headerContainer.bounds) : CGRectGetWidth(UIScreen.mainScreen.bounds);
     CGFloat bioWidth = MAX(120.0, w - SCMarginHorizontal - 76.0);
     CGFloat bioH = 0.0;
@@ -273,6 +304,7 @@
     }
     CGFloat targetH = 260.0 + 4.0 + bioH + 14.0 + 50.0 + 14.0;
     if (fabs(CGRectGetHeight(self.headerContainer.frame) - targetH) > 1.0) {
+        // 修改 tableHeaderView 的 frame 后必须重新赋值给 tableView.tableHeaderView，UITableView 才会重新计算内容区偏移
         CGRect f = self.headerContainer.frame;
         f.size.height = targetH;
         self.headerContainer.frame = f;
@@ -280,6 +312,9 @@
     }
 }
 
+#pragma mark - 数据加载
+
+/// 并发拉取或聚合艺人详情、热门歌曲、专辑列表及完整简介
 - (void)loadArtist {
     __weak typeof(self) weakSelf = self;
     [SCMusicService fetchArtistDetailWithId:self.artist.artistId completion:^(SCArtistModel * _Nullable artist, NSArray<SCSongModel *> * _Nullable hotSongs, NSArray<SCAlbumModel *> * _Nullable albums, NSString * _Nullable fullDesc, NSError * _Nullable error) {
@@ -288,6 +323,7 @@
             return;
         }
         if (artist) weakSelf.artist = artist;
+        // 热门歌曲分区最多展示前 10 首代表作，与 Spotify 艺人页保持一致
         weakSelf.hotSongs = hotSongs.count > 10 ? [hotSongs subarrayWithRange:NSMakeRange(0, 10)] : (hotSongs ?: @[]);
         weakSelf.albums = albums ?: @[];
         weakSelf.bioText = fullDesc ?: @"";
@@ -296,9 +332,14 @@
     }];
 }
 
+#pragma mark - 用户交互事件
+
 - (void)handleBack { [self.navigationController popViewControllerAnimated:YES]; }
+
+/// 从第 1 首开始播放艺人热门歌曲
 - (void)handlePlayHot { if (self.hotSongs.count > 0) [[SCMusicPlayerManager sharedManager] playSongs:self.hotSongs startIndex:0]; }
 
+/// 切换关注状态并写入 WCDB
 - (void)handleFollow {
     __weak typeof(self) weakSelf = self;
     [[SCLibraryManager sharedManager] toggleFollowArtist:self.artist completion:^(BOOL isFollowed) {
@@ -307,6 +348,7 @@
     }];
 }
 
+/// 点击 3 行截断简介时弹出深色风格弹窗展示艺人完整简介
 - (void)handleShowFullBio {
     if (self.bioText.length == 0) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"关于 %@", self.artist.name ?: @"艺人"]
@@ -342,6 +384,7 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    // 在 UITableViewStyleGrouped 中返回 0.0 会触发系统默认分组间距，因此用极小正数 0.01 消除空分区的头部高度
     if (section == 0 && self.hotSongs.count == 0) return 0.01;
     if (section == 1 && self.albums.count == 0) return 0.01;
     return 44.0;

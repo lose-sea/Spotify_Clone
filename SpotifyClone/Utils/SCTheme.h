@@ -2,6 +2,7 @@
 //  SCTheme.h
 //  SpotifyClone
 //
+//  【架构定位】Utils 工具层 - 全局视觉设计系统（Design Tokens）。
 //  全局深色视觉设计 Token 与布局尺寸常量（严格对应 Docs/UI_SPEC.md）。
 //  所有 Controller 与自定义 View 必须通过本类取色与取字号，严禁硬编码色值。
 //
@@ -12,7 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark - 布局间距与常用尺寸常量（extern 声明，定义在 SCTheme.m）
 
-// FOUNDATION_EXPORT 是苹果 Foundation 框架提供的宏，写在 .h 里用来对外公开声明一个全局常量
+// FOUNDATION_EXPORT 是苹果 Foundation 框架提供的宏，写在 .h 里用来对外公开声明一个全局常量（相比 #define 有类型检查且全局仅一份内存）
 
 FOUNDATION_EXPORT const CGFloat SCMarginHorizontal;      // 16pt 页边距
 FOUNDATION_EXPORT const CGFloat SCSectionSpacing;        // 24pt 分区间距
@@ -29,10 +30,12 @@ FOUNDATION_EXPORT const CGFloat SCChipHeight;            // 32pt 顶部筛选 Ch
 
 #pragma mark - 颜色工具
 
-/// 根据 0xRRGGBB 十六进制数值生成 UIColor
+/// 根据 0xRRGGBB 十六进制数值生成 UIColor（通过位运算拆分红/绿/蓝三通道）
 + (UIColor *)colorWithHex:(uint32_t)hex alpha:(CGFloat)alpha;
 
 /// 提取封面图的暗调主色（用于 MiniPlayer、完整播放器与歌单详情动态渐变背景，保证白字高对比度）
+/// @param image 待分析的专辑/歌单封面图（为 nil 或无 CGImage 时直接返回 fallback）
+/// @param fallback 兜底暗色（如 [SCTheme cardColor]）
 + (UIColor *)dominantDarkTintFromImage:(nullable UIImage *)image fallback:(UIColor *)fallback;
 
 #pragma mark - Spotify 原生深色色板

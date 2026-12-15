@@ -2,6 +2,13 @@
 //  SCSecondaryPages.m
 //  SpotifyClone
 //
+//  架构层级：MVC - Controller 层（侧边抽屉二级功能页面集合）。
+//  包含三个轻量级独立页面控制器：
+//  1. SCRecentPlayViewController：最近播放历史列表（读取 WCDB 按 userId 隔离的最近 50 条播放记录，支持整队列续播）。
+//  2. SCSettingsViewController：设置和隐私页面（展示当前账号/API 地址/缓存体积，支持异步清理 SDWebImage 磁盘缓存及回调触发登出）。
+//  3. SCProfileViewController：个人资料页（1:1 对照实机截图：自定义渐变头部、游客/正式账号双色调切换、
+//     WCDB 自建歌单 CRUD、`0 位粉丝 · N 关注` 富文本拼装、以及齿轮回调跨路由跳转设置页）。
+//
 
 #import "SCSecondaryPages.h"
 #import "../Detail/SCPlaylistDetailViewController.h"
@@ -20,8 +27,11 @@
 #pragma mark - SCRecentPlayViewController
 
 @interface SCRecentPlayViewController () <UITableViewDataSource, UITableViewDelegate>
+/// 最近播放曲目列表（复用 SCSongTableViewCell）。
 @property (nonatomic, strong) UITableView *tableView;
+/// 最近播放数据源，使用 copy 保护内部不可变性。
 @property (nonatomic, copy) NSArray<SCSongModel *> *songs;
+/// 无播放记录时的居中引导提示。
 @property (nonatomic, strong) UILabel *emptyLabel;
 @end
 
@@ -48,6 +58,7 @@
     _tableView.rowHeight = 64.0;
     _tableView.dataSource = self;
     _tableView.delegate = self;
+    // 底部留出 MiniPlayer 高度，确保末尾歌曲不被全局迷你播放条遮挡。
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 24.0, 0);
     [_tableView registerClass:[SCSongTableViewCell class] forCellReuseIdentifier:@"SongCell"];
 
@@ -78,6 +89,7 @@
         make.center.equalTo(_tableView);
     }];
 
+    // 异步从 WCDB 查询当前用户的最近 50 条播放历史，回调在主线程更新 UI；使用 __weak 防止循环引用。
     __weak typeof(self) weakSelf = self;
     [[SCLibraryManager sharedManager] fetchPlayHistoryWithLimit:50 completion:^(NSArray<SCSongModel *> *songs) {
         weakSelf.songs = songs;
@@ -86,9 +98,11 @@
     }];
 }
 
+/// 返回上一级页面。
 - (void)handleBack { [self.navigationController popViewControllerAnimated:YES]; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.songs.count; }
 
+/// 渲染最近播放歌曲行，标注当前正播高亮与本地离线缓存状态，并绑定“更多”操作弹窗回调。
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     SCSongTableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SongCell" forIndexPath:indexPath];
     SCSongModel *song = self.songs[indexPath.row];
@@ -100,6 +114,7 @@
     return cell;
 }
 
+/// 点击任意最近播放歌曲时，以整份历史列表为队列从选中行开始播放。
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     [[SCMusicPlayerManager sharedManager] playSongs:self.songs startIndex:indexPath.row];
@@ -110,7 +125,9 @@
 #pragma mark - SCSettingsViewController
 
 @interface SCSettingsViewController () <UITableViewDataSource, UITableViewDelegate>
+/// 设置项静态列表。
 @property (nonatomic, strong) UITableView *tableView;
+/// 结构化设置项数组，每项为包含 title / detail / id 的字典。
 @property (nonatomic, copy) NSArray<NSDictionary *> *rows;
 @end
 
@@ -158,6 +175,7 @@
     [self reloadRows];
 }
 
+/// 汇总当前用户状态、本地 API 地址及 SDWebImage 磁盘缓存占用，重新构建设置数据源并刷新列表。
 - (void)reloadRows {
     SCUserModel *u = [SCUserManager sharedManager].currentUser;
     NSUInteger imgSize = [[SDImageCache sharedImageCache] totalDiskSize];
@@ -173,9 +191,11 @@
     [self.tableView reloadData];
 }
 
+/// 返回上一级页面。
 - (void)handleBack { [self.navigationController popViewControllerAnimated:YES]; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.rows.count; }
 
+/// 渲染设置行：退出登录行使用醒目错误红色提示危险操作，其余行保持主文本色。
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SetCell"];
     if (!cell) {
@@ -193,9 +213,11 @@
     return cell;
 }
 
+/// 响应设置项点击：支持异步清理磁盘图片缓存并刷新占用体积，以及通过 onLogoutTap 回调将退出登录交由外层根路由处理。
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     NSString *rowId = self.rows[indexPath.row][@"id"];
     if ([rowId isEqualToString:@"cache"]) {
+        // clearDiskOnCompletion: 内部在异步 IO 队列删除磁盘缓存文件，完成后自动回到主线程执行回调。
         __weak typeof(self) weakSelf = self;
         [[SDImageCache sharedImageCache] clearDiskOnCompletion:^{
             [SCToast showMessage:@"已清理封面图片缓存"];
@@ -212,20 +234,31 @@
 
 @interface SCProfileViewController () <UITableViewDataSource, UITableViewDelegate>
 
+/// 主体列表，顶部挂载自定义渐变个人资料卡作为 tableHeaderView，下方展示当前用户的自建歌单。
 @property (nonatomic, strong) UITableView *tableView;
+/// 个人资料头部的垂直渐变层，正式账号呈蓝色渐变，游客模式呈暖棕色渐变，底部融合至 #121212。
 @property (nonatomic, strong) CAGradientLayer *headerGradientLayer;
+/// 112x112 圆形首字母头像标签。
 @property (nonatomic, strong) UILabel *avatarLabel;
+/// 用户昵称标签（最多两行）。
 @property (nonatomic, strong) UILabel *nameLabel;
+/// 粉丝与关注统计富文本标签（格式：`0 位粉丝 · N 关注`）。
 @property (nonatomic, strong) UILabel *followStatsLabel;
+/// 无自建歌单时的空态引导标签。
 @property (nonatomic, strong) UILabel *emptyPlaylistLabel;
 
+/// 当前用户自建歌单列表（按 userId 从 WCDB 隔离读取）。
 @property (nonatomic, copy) NSArray<SCPlaylistModel *> *userPlaylists;
+/// 当前用户关注的艺人数量（来源于 WCDB 收藏表中类型为 SCFavoriteTargetArtist 的记录数）。
 @property (nonatomic, assign) NSInteger followingCount;
 
 @end
 
 @implementation SCProfileViewController
 
+#pragma mark - Lifecycle
+
+/// 深色个人资料页使用浅色状态栏图标与文字。
 - (UIStatusBarStyle)preferredStatusBarStyle {
     return UIStatusBarStyleLightContent;
 }
@@ -239,20 +272,26 @@
     [self setupBackButton];
     [self refreshProfile];
 
+    // 监听用户信息变更（如修改昵称）及曲库变更（如增删歌单、关注艺人），及时刷新资料页。
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(refreshProfile) name:SCUserDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(refreshProfile) name:SCLibraryDidChangeNotification object:nil];
 }
 
+/// 每次页面重新出现时刷新一次资料与歌单数，确保从歌单详情页增删歌曲后返回时曲目数保持最新。
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self refreshProfile];
 }
 
+/// 销毁前移除观察者防止野指针崩溃。
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+#pragma mark - UI Setup
+
+/// 在 tableView 上方叠加悬浮返回按钮，保证内容全屏延伸至状态栏下方时仍可稳定返回。
 - (void)setupBackButton {
     UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:21.0 weight:UIImageSymbolWeightMedium];
@@ -275,6 +314,7 @@
     _tableView.rowHeight = 68.0;
     _tableView.dataSource = self;
     _tableView.delegate = self;
+    // 关闭系统自动安全区顶部内边距调整，使顶部渐变头图能够完全贴合屏幕最顶端（状态栏后方）。
     _tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 36.0, 0);
     _tableView.tableHeaderView = [self buildProfileHeaderView];
@@ -299,8 +339,10 @@
     }];
 }
 
+/// 构建个人资料页顶部渐变 Header（含圆头像、昵称、统计、编辑/齿轮/更多操作行及「歌单 / 管理」栏）。
 - (UIView *)buildProfileHeaderView {
     CGFloat width = CGRectGetWidth(UIScreen.mainScreen.bounds);
+    // 预设兜底安全区顶部高度，随后尝试从当前活跃 UIWindowScene 读取真实 safeAreaInsets.top（适配灵动岛/刘海屏）。
     CGFloat safeTop = 54.0;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if ([scene isKindOfClass:[UIWindowScene class]]) {
@@ -366,6 +408,7 @@
     UIButton *moreBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     [moreBtn setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:iconCfg] forState:UIControlStateNormal];
     moreBtn.tintColor = [SCTheme textSecondaryColor];
+    // 将横向三点图标旋转 90 度变成竖三点，1:1 还原 Spotify 个人资料页操作栏视觉。
     moreBtn.transform = CGAffineTransformMakeRotation(M_PI_2);
     [moreBtn addTarget:self action:@selector(handleMoreActions) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:moreBtn];
@@ -429,9 +472,13 @@
     return header;
 }
 
+#pragma mark - Data Refresh
+
+/// 从 SCUserManager 与 WCDB 刷新头像配色、渐变色、关注艺人数与自建歌单列表。
 - (void)refreshProfile {
     SCUserModel *u = [SCUserManager sharedManager].currentUser;
     BOOL isGuest = u.isGuest;
+    // 游客与正式账号区分视觉主题：游客为暖棕色调，正式账号为 Spotify 经典天蓝渐变。
     UIColor *avatarBg = isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
     UIColor *topGrad  = isGuest ? [SCTheme colorWithHex:0x6B3D25 alpha:1.0] : [SCTheme colorWithHex:0x3C6DA8 alpha:1.0];
     UIColor *midGrad  = isGuest ? [SCTheme colorWithHex:0x331E14 alpha:1.0] : [SCTheme colorWithHex:0x1E334D alpha:1.0];
@@ -446,11 +493,13 @@
     ];
 
     __weak typeof(self) weakSelf = self;
+    // 异步读取 WCDB 中当前用户关注的歌手总数，更新 `0 位粉丝 · N 关注` 富文本。
     [[SCLibraryManager sharedManager] fetchFavoritesByType:SCFavoriteTargetArtist completion:^(NSArray<SCFavoriteRecord *> *artists) {
         weakSelf.followingCount = (NSInteger)artists.count;
         [weakSelf updateFollowStatsText];
     }];
 
+    // 异步读取 WCDB 中当前用户的自建歌单列表。
     [[SCLibraryManager sharedManager] fetchUserPlaylistsWithCompletion:^(NSArray<SCPlaylistModel *> *pls) {
         weakSelf.userPlaylists = pls ?: @[];
         weakSelf.emptyPlaylistLabel.hidden = (weakSelf.userPlaylists.count > 0);
@@ -458,6 +507,7 @@
     }];
 }
 
+/// 使用 NSMutableAttributedString 分段拼装 `0 位粉丝 · N 关注` 富文本（数字加粗纯白，文字常规次白）。
 - (void)updateFollowStatsText {
     NSDictionary *boldWhite = @{
         NSFontAttributeName: [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold],
@@ -477,8 +527,10 @@
 
 #pragma mark - Actions
 
+/// 返回上一级页面。
 - (void)handleBack { [self.navigationController popViewControllerAnimated:YES]; }
 
+/// 点击齿轮图标：优先触发上层路由注入的 onOpenSettingsTap 跨模块跳转（如收起资料页并切换设置页），否则降级在当前栈内直接 push 设置页。
 - (void)handleOpenSettings {
     if (self.onOpenSettingsTap) {
         self.onOpenSettingsTap();
@@ -487,6 +539,7 @@
     }
 }
 
+/// 弹出深色模式输入框弹窗，校验非空后持久化修改当前用户昵称。
 - (void)handleEditNickname {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑个人资料" message:@"修改你的显示名称" preferredStyle:UIAlertControllerStyleAlert];
     alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -508,6 +561,7 @@
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+/// 弹出底部 ActionSheet（编辑个人资料 / 系统分享个人资料主页）。
 - (void)handleMoreActions {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:self.nameLabel.text message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -524,6 +578,7 @@
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+/// 点击「✎ 管理」按钮唤起新建歌单弹窗，创建成功后刷新列表并自动跳转到新歌单详情页。
 - (void)handleManagePlaylists {
     __weak typeof(self) weakSelf = self;
     [SCSongActionHelper presentCreatePlaylistAlertFromViewController:self completion:^(SCPlaylistModel * _Nullable created) {
@@ -535,6 +590,7 @@
     }];
 }
 
+/// 点击单行歌单右侧竖三点按钮，弹出该歌单的重命名、分享、删除（Destructive 红色）操作菜单。
 - (void)handlePlaylistRowMore:(UIButton *)sender {
     NSInteger row = sender.tag;
     if (row < 0 || row >= (NSInteger)self.userPlaylists.count) return;
@@ -580,6 +636,7 @@
     return (NSInteger)self.userPlaylists.count;
 }
 
+/// 构建或复用个人自建歌单单元格：Masonry 约束仅在首次创建 cell 时声明一次，复用时仅刷新图片/文案与 tag。
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ProfilePlaylistCell"];
     if (!cell) {
@@ -658,6 +715,7 @@
     return cell;
 }
 
+/// 点击自建歌单行进入对应的歌单详情页（SCPlaylistDetailViewController）。
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     SCPlaylistModel *pl = self.userPlaylists[indexPath.row];

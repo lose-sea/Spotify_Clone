@@ -2,6 +2,11 @@
 //  SCAlbumDetailViewController.m
 //  SpotifyClone
 //
+//  专辑详情页实现：
+//  - 顶部居中 196×196 圆角专辑封面 + 固定深海蓝渐变背景（CAGradientLayer）
+//  - 专辑名、艺人/曲目数元信息、左下收藏钮（⊕/✓）、右下绿色播放大圆按钮
+//  - 曲目列表复用 SCSongTableViewCell，支持离线缓存图标提示、更多操作菜单与整张专辑队列点播
+//
 
 #import "SCAlbumDetailViewController.h"
 #import "../../Utils/SCTheme.h"
@@ -15,18 +20,28 @@
 #import <Masonry/Masonry.h>
 #import <SDWebImage/SDWebImage.h>
 
+#pragma mark - 私有扩展
+
 @interface SCAlbumDetailViewController () <UITableViewDataSource, UITableViewDelegate>
+/// 当前展示的专辑模型（详情接口返回后会更新为完整字段版本）
 @property (nonatomic, strong) SCAlbumModel *album;
+/// 专辑曲目列表（使用 copy 保护不可变数组语义，防止外部传入 NSMutableArray 被意外篡改）
 @property (nonatomic, copy) NSArray<SCSongModel *> *songs;
+/// 主滚动列表（包含 tableHeaderView 头部与曲目行）
 @property (nonatomic, strong) UITableView *tableView;
+/// 专辑收藏切换按钮（未收藏显示 + 圆圈，已收藏显示绿色对勾）
 @property (nonatomic, strong) UIButton *favButton;
+/// 专辑名称标签
 @property (nonatomic, strong) UILabel *titleLabel;
+/// 元信息标签（格式：专辑 · 艺人名 · N 首）
 @property (nonatomic, strong) UILabel *metaLabel;
+/// 专辑封面图视图
 @property (nonatomic, strong) UIImageView *coverView;
 @end
 
 @implementation SCAlbumDetailViewController
 
+/// 初始化专辑详情页，预设空曲目数组避免后续数据访问越界或判空遗漏
 - (instancetype)initWithAlbum:(SCAlbumModel *)album {
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
@@ -41,15 +56,21 @@
     self.view.backgroundColor = [SCTheme backgroundColor];
     [self setupUI];
     [self loadAlbum];
+    // 监听播放器切歌通知，实时刷新列表当前播放曲目的绿色高亮状态
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadRows) name:SCPlayerTrackDidChangeNotification object:nil];
 }
 
 - (void)dealloc {
+    // 控制器销毁前注销通知中心观察者，防止向已释放对象发送消息导致崩溃
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+/// 切歌后刷新可见行的高亮态
 - (void)reloadRows { [self.tableView reloadData]; }
 
+#pragma mark - UI 构建
+
+/// 构建全屏 UITableView 与悬浮于左上角安全区的圆形半透明返回按钮
 - (void)setupUI {
     _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _tableView.backgroundColor = [SCTheme backgroundColor];
@@ -57,12 +78,14 @@
     _tableView.dataSource = self;
     _tableView.delegate = self;
     _tableView.rowHeight = 64.0;
+    // 底部留出 MiniPlayer 高度与安全缓冲间距，避免最后一行歌曲被悬浮迷你播放器遮挡
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 28.0, 0);
     [_tableView registerClass:[SCSongTableViewCell class] forCellReuseIdentifier:@"SongCell"];
     _tableView.tableHeaderView = [self buildHeader];
     [self.view addSubview:_tableView];
     [_tableView mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(self.view); }];
 
+    // 悬浮返回按钮：直接添加到 self.view 上并锚定 safeAreaLayoutGuideTop，不随列表滚动消失
     UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     backBtn.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.45];
     backBtn.layer.cornerRadius = 18.0;
@@ -77,9 +100,11 @@
     }];
 }
 
+/// 构建专辑详情顶部渐变 Header（Masonry 约束仅在此处创建一次，不依赖 layoutSubviews 重复添加）
 - (UIView *)buildHeader {
     CGFloat w = CGRectGetWidth(UIScreen.mainScreen.bounds);
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 390.0)];
+    // tableHeaderView 具有固定初始高度 390pt，可直接以 header.bounds 设定渐变层 frame
     CAGradientLayer *grad = [CAGradientLayer layer];
     grad.frame = header.bounds;
     grad.colors = @[(id)[SCTheme colorWithHex:0x2B3B4E alpha:1.0].CGColor, (id)[SCTheme backgroundColor].CGColor];
@@ -145,6 +170,7 @@
     return header;
 }
 
+/// 根据当前 album 模型与 WCDB 收藏状态刷新头部标题、元信息、封面与收藏按钮图标
 - (void)refreshHeader {
     self.titleLabel.text = self.album.name;
     self.metaLabel.text = [NSString stringWithFormat:@"专辑 · %@ · %ld 首", self.album.artistName, (long)(self.songs.count ?: self.album.songCount)];
@@ -154,7 +180,11 @@
     self.favButton.tintColor = fav ? [SCTheme brandGreenColor] : [SCTheme textSecondaryColor];
 }
 
+#pragma mark - 数据加载
+
+/// 通过 SCMusicService 异步请求专辑详情及曲目列表（网络层在主线程回调）
 - (void)loadAlbum {
+    // 使用 __weak 防止网络请求未结束时返回上一页导致 self 无法释放
     __weak typeof(self) weakSelf = self;
     [SCMusicService fetchAlbumDetailWithId:self.album.albumId completion:^(SCAlbumModel * _Nullable album, NSArray<SCSongModel *> * _Nullable songs, NSError * _Nullable error) {
         if (error) {
@@ -168,8 +198,15 @@
     }];
 }
 
+#pragma mark - 用户交互事件
+
+/// 返回上一页
 - (void)handleBack { [self.navigationController popViewControllerAnimated:YES]; }
+
+/// 从第 1 首开始播放整张专辑
 - (void)handlePlayAll { if (self.songs.count > 0) [[SCMusicPlayerManager sharedManager] playSongs:self.songs startIndex:0]; }
+
+/// 切换专辑收藏状态，写入 WCDB 并同步更新头部按钮样式与 Toast 提示
 - (void)handleFav {
     __weak typeof(self) weakSelf = self;
     [[SCLibraryManager sharedManager] toggleFavoriteAlbum:self.album completion:^(BOOL isFavorited) {
@@ -178,14 +215,18 @@
     }];
 }
 
+#pragma mark - UITableViewDataSource & UITableViewDelegate
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.songs.count; }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     SCSongTableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SongCell" forIndexPath:indexPath];
     SCSongModel *song = self.songs[indexPath.row];
     NSString *playingId = [SCMusicPlayerManager sharedManager].currentSong.songId;
+    // 检查沙盒中是否已有该歌曲的完整离线音频文件，用于显示已下载标记
     BOOL isOffline = ([[SCDownloadManager sharedManager] localAudioURLForSongId:song.songId] != nil);
     [cell configureWithSong:song index:(indexPath.row + 1) isCurrentPlaying:[playingId isEqualToString:song.songId] isOffline:isOffline];
+    // 使用 __weak 捕获 self，避免 cell.onMoreTap -> self -> tableView -> cell 的强引用环
     __weak typeof(self) weakSelf = self;
     cell.onMoreTap = ^{
         [SCSongActionHelper presentActionsForSong:song fromViewController:weakSelf removablePlaylistId:nil onUpdated:nil];
@@ -195,6 +236,7 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    // 将整张专辑设为播放队列并从用户点击的曲目索引开始播放
     [[SCMusicPlayerManager sharedManager] playSongs:self.songs startIndex:indexPath.row];
 }
 

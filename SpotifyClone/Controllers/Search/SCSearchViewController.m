@@ -32,12 +32,16 @@
 
 #pragma mark - 浏览分类 24° 倾斜封面卡片 Cell
 
+/// 搜索浏览态 2 列彩色主题卡片 Cell（带 24° 旋转的右下角装饰封面）
 @interface SCSearchCategoryTileCell : UICollectionViewCell
+/// 配置分类卡片标题、背景色十六进制值及倾斜缩略图 URL
 - (void)configureWithTitle:(NSString *)title colorHex:(uint32_t)hex coverURL:(nullable NSString *)coverURL;
 @end
 
 @implementation SCSearchCategoryTileCell {
+    /// 卡片左上角分类名称
     UILabel *_titleLabel;
+    /// 右下角顺时针倾斜 24° 的装饰性封面图
     UIImageView *_tiltedCoverView;
 }
 
@@ -45,6 +49,7 @@
     self = [super initWithFrame:frame];
     if (self) {
         self.contentView.layer.cornerRadius = 6.0;
+        // 裁剪超出卡片边界的倾斜封面角，呈现 Spotify 标志性的半截斜插效果
         self.contentView.clipsToBounds = YES;
 
         _titleLabel = [[UILabel alloc] init];
@@ -57,11 +62,13 @@
         _tiltedCoverView.layer.cornerRadius = 4.0;
         _tiltedCoverView.clipsToBounds = YES;
         _tiltedCoverView.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.22];
+        // 通过 CGAffineTransformMakeRotation 将弧度设为 24°（24 * π / 180）实现斜角视觉
         _tiltedCoverView.transform = CGAffineTransformMakeRotation(24.0 * M_PI / 180.0);
 
         [self.contentView addSubview:_tiltedCoverView];
         [self.contentView addSubview:_titleLabel];
 
+        // Masonry 约束仅在 initWithFrame: 创建一次，避免在 cellForItemAtIndexPath 中重复叠加约束
         [_titleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
             make.top.equalTo(self.contentView).offset(12.0);
             make.left.equalTo(self.contentView).offset(12.0);
@@ -91,13 +98,18 @@
 
 #pragma mark - 发现新内容竖屏 Hashtag 卡片 Cell
 
+/// 「发现新内容」横向滑动区专用 118×192 竖屏话题卡片 Cell
 @interface SCSearchDiscoverCardCell : UICollectionViewCell
+/// 配置话题标签标题与背景封面图
 - (void)configureWithTagTitle:(NSString *)tagTitle coverURL:(nullable NSString *)coverURL;
 @end
 
 @implementation SCSearchDiscoverCardCell {
+    /// 铺满卡片的背景封面
     UIImageView *_bgImageView;
+    /// 底部深色渐变遮罩（确保白色标签文字在亮色封面上依然清晰可读）
     CAGradientLayer *_bottomGrad;
+    /// 底部话题标题（如 #华语嘻哈）
     UILabel *_tagLabel;
 }
 
@@ -137,6 +149,7 @@
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    // CALayer 不受 Auto Layout 自动布局驱动，必须在 layoutSubviews 中同步更新渐变层 frame
     _bottomGrad.frame = _bgImageView.bounds;
 }
 
@@ -149,10 +162,15 @@
 
 #pragma mark - 富媒体搜索结果 Cell（1:1 还原图 1 歌单行 & 图 2 艺人关注行 & 图 5 联想实体行）
 
+/// 搜索联想与筛选结果共用的实体 Cell（支持艺人圆图+认证勾+关注胶囊、歌单/专辑方图+收藏钮）
 @interface SCSearchEntityCell : UITableViewCell
+/// 右侧按钮（关注胶囊或 ⊕/✓ 收藏钮）点击回调
 @property (nonatomic, copy, nullable) dispatch_block_t onRightActionTap;
+/// 渲染艺人行；showFollowPill 为 YES 时显示右侧「关注/关注中」描边胶囊（结果态），为 NO 时显示副标题「艺人」（联想态）
 - (void)configureArtist:(SCArtistModel *)artist isFollowed:(BOOL)isFollowed showFollowPill:(BOOL)showFollowPill;
+/// 渲染歌单行（带 2 行标题、创建者及右侧 ⊕/✓ 收藏状态）
 - (void)configurePlaylist:(SCPlaylistModel *)playlist isFavorited:(BOOL)isFavorited;
+/// 渲染专辑行（带 2 行标题、艺人名及右侧 ⊕/✓ 收藏状态）
 - (void)configureAlbum:(SCAlbumModel *)album isFavorited:(BOOL)isFavorited;
 @end
 
@@ -303,8 +321,11 @@
 
 #pragma mark - 实时搜索建议行（对照图 5：🔍 + 前缀灰/补全白 + ↖ 填入箭头）
 
+/// 实时联想词条单元格（左放大镜 + 富文本前缀高亮词 + 右侧斜向上箭头快捷填入/搜歌）
 @interface SCSearchSuggestCell : UITableViewCell
+/// 点击右侧「↖」箭头触发的回调（自动填入输入框并立即发起搜索）
 @property (nonatomic, copy, nullable) dispatch_block_t onFillTap;
+/// 配置联想词与用户输入前缀，实现已输入前缀灰色、补全后缀白色加粗的视觉区分
 - (void)configureWithSuggestion:(NSString *)suggestion prefix:(NSString *)prefix;
 @end
 
@@ -355,11 +376,13 @@
 }
 
 - (void)configureWithSuggestion:(NSString *)suggestion prefix:(NSString *)prefix {
+    // 默认整串联想词使用白色粗体（补全部分）
     NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:suggestion ?: @""
                                                                              attributes:@{
         NSForegroundColorAttributeName: [SCTheme textPrimaryColor],
         NSFontAttributeName: [SCTheme bodyBoldFont]
     }];
+    // 若联想词以用户当前输入词开头，则将匹配到的前缀区间改为次要灰色常规体
     if (prefix.length > 0 && [[suggestion lowercaseString] hasPrefix:[prefix lowercaseString]]) {
         [attr addAttributes:@{
             NSForegroundColorAttributeName: [SCTheme textSecondaryColor],
@@ -377,35 +400,50 @@
 
 #pragma mark - SCSearchViewController
 
+/// 激活搜索浮层的三种展示态（复用同一张 tableView 切换数据源）
 typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
-    SCSearchDisplayModeHistory = 0,
-    SCSearchDisplayModeSuggest,  // 图 5：输入中联想词 + 艺人/歌单混合预览
-    SCSearchDisplayModeFiltered  // 图 1 & 图 2：单分类/综合结果列表
+    SCSearchDisplayModeHistory = 0,  // 空输入态：WCDB 历史搜索记录列表
+    SCSearchDisplayModeSuggest,      // 图 5：输入中联想词（Section 0）+ 艺人/歌单混合预览（Section 1）
+    SCSearchDisplayModeFiltered      // 图 1 & 图 2：单分类/综合筛选分页结果列表
 };
 
 @interface SCSearchViewController () <UITextFieldDelegate, UICollectionViewDataSource, UICollectionViewDelegate, UITableViewDataSource, UITableViewDelegate>
 
+/// 负责关键字联想与分类分页检索的网络服务（内置单请求取消管理）
 @property (nonatomic, strong) SCSearchService *searchService;
+/// 浏览态左上角用户头像按钮（点击弹出主抽屉）
 @property (nonatomic, strong) UIButton *avatarButton;
+/// 默认浏览态容器视图（与 activeSearchOverlay 相互独立，进入搜索浮层时不破坏浏览态滚动位置）
 @property (nonatomic, strong) UIView *browseContainerView;
+/// 浏览态多区块混合列表（使用 UICollectionViewCompositionalLayout）
 @property (nonatomic, strong) UICollectionView *browseCollectionView;
 
-// 激活态面板（严格对照图 1 / 图 2 / 图 5）
+// 激活态面板（严格对照图 1 / 图 2 / 图 5，作为全屏浮层覆盖在浏览态之上）
 @property (nonatomic, strong) UIView *activeSearchOverlay;
 @property (nonatomic, strong) UITextField *activeTextField;
+/// 输入框右侧清除文字小圆叉按钮
 @property (nonatomic, strong) UIButton *clearTextButton;
+/// 筛选分类 Chip 容器（仅在 Filtered 结果态展开为 48pt，其余态收起为 0pt）
 @property (nonatomic, strong) UIView *chipBarContainer;
+/// 持有 Chip 栏高度的 Masonry 动态约束，避免直接修改 frame 与自动布局冲突
 @property (nonatomic, strong) MASConstraint *chipBarHeightConstraint;
 @property (nonatomic, strong) UIStackView *chipStack;
+/// 锁定单分类筛选时最左侧出现的圆形「✕」重置按钮
 @property (nonatomic, strong) UIButton *resetChipButton;
+/// 4 个分类 Chip 按钮（歌曲 / 艺人 / 歌单 / 专辑）
 @property (nonatomic, strong) NSArray<UIButton *> *typeChipButtons;
+/// 统一承接历史、实时联想与筛选结果的表格视图
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIActivityIndicatorView *loadingView;
 @property (nonatomic, strong) UILabel *stateLabel;
 
+/// 浏览态区块 0 数据：顶部 5 个主题分类卡片
 @property (nonatomic, copy) NSArray<NSDictionary *> *topTiles;
+/// 浏览态区块 2 数据：更多 8 个流派分类卡片
 @property (nonatomic, copy) NSArray<NSDictionary *> *moreTiles;
+/// 浏览态区块 1 数据：横向滑动「发现新内容」Hashtag 卡片
 @property (nonatomic, copy) NSArray<NSDictionary *> *discoverCards;
+/// 从首页推荐流拉取的真实封面 URL 池，用于填充浏览态卡片的 24° 倾斜封面与 Hashtag 背景图
 @property (nonatomic, copy) NSArray<NSString *> *coverPool;
 
 @property (nonatomic, assign) SCSearchDisplayMode displayMode;
@@ -413,11 +451,16 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 @property (nonatomic, copy) NSArray<NSString *> *suggestWords;
 @property (nonatomic, copy) NSArray *suggestEntities; // 混合艺人 + 歌单实时预览
 
+/// 筛选结果数据源（按当前 selectedTypeTag 存放 SCSongModel / SCArtistModel / SCPlaylistModel / SCAlbumModel）
 @property (nonatomic, strong) NSMutableArray *results;
 @property (nonatomic, assign) NSInteger selectedTypeTag; // -1:未锁定单类（展示全部4个Chip） else SCSearchType
+/// 分页加载当前偏移量（已加载条数）
 @property (nonatomic, assign) NSInteger currentOffset;
+/// 后端是否还有下一页数据
 @property (nonatomic, assign) BOOL hasMore;
+/// 分页请求并发防重入锁
 @property (nonatomic, assign) BOOL isLoadingPage;
+/// 异步竞态防护令牌：每次发起新联想/搜索或清空/退出时自增，回调返回时若 myToken != searchToken 则直接丢弃过期结果
 @property (nonatomic, assign) NSUInteger searchToken;
 @property (nonatomic, copy) NSString *activeKeyword;
 
@@ -475,18 +518,21 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 }
 
 - (void)dealloc {
+    // 取消尚未触发的 320ms 防抖延迟任务（performSelector 会临时持有 target，dealloc 中兜底清理）
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)reloadTable { [self.tableView reloadData]; }
 
+/// 刷新左上角用户头像文字与背景色（游客模式为棕褐色，正式账号为蓝色）
 - (void)refreshAvatar {
     SCUserModel *u = [SCUserManager sharedManager].currentUser;
     [self.avatarButton setTitle:(u ? [u avatarInitial] : @"G") forState:UIControlStateNormal];
     self.avatarButton.backgroundColor = u.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
 }
 
+/// 异步拉取首页推荐流，提取真实封面 URL 注入浏览态分类卡的装饰封面池
 - (void)loadBrowseCoverArt {
     __weak typeof(self) weakSelf = self;
     [SCMusicService fetchHomeFeedWithCompletion:^(SCHomeFeedPayload * _Nullable payload, NSError * _Nullable error) {
@@ -503,6 +549,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 
 #pragma mark - Browse UI
 
+/// 构建默认浏览态页面：顶部「头像 + 搜索 + 相机」栏、纯白「想听什么？」入口条及 CompositionalLayout 列表
 - (void)setupBrowseUI {
     _browseContainerView = [[UIView alloc] init];
     _browseContainerView.backgroundColor = [SCTheme backgroundColor];
@@ -596,9 +643,12 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     }];
 }
 
+/// 使用 UICollectionViewCompositionalLayout 构建三大异构分区：
+/// Section 0（2 列网格分类卡）、Section 1（横向连续滚动「发现新内容」竖屏卡）、Section 2（2 列网格更多分类卡）
 - (UICollectionViewCompositionalLayout *)buildBrowseLayout {
     return [[UICollectionViewCompositionalLayout alloc] initWithSectionProvider:^NSCollectionLayoutSection * _Nullable(NSInteger sectionIndex, id<NSCollectionLayoutEnvironment> env) {
         if (sectionIndex == 1) {
+            // Section 1：单个 Group 即是一张 118×192 卡片，开启 orthogonalScrollingBehavior 实现独立横向滑动
             NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension absoluteDimension:118.0]
                                                                           heightDimension:[NSCollectionLayoutDimension absoluteDimension:192.0]];
             NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:size];
@@ -612,6 +662,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
             sec.boundarySupplementaryItems = @[[NSCollectionLayoutBoundarySupplementaryItem boundarySupplementaryItemWithLayoutSize:hSize elementKind:UICollectionElementKindSectionHeader alignment:NSRectAlignmentTop]];
             return sec;
         }
+        // Section 0 & 2：每行 2 等分横向 Group，Item 间距 12pt，行间距 12pt
         NSCollectionLayoutSize *itemSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:0.5]
                                                                           heightDimension:[NSCollectionLayoutDimension absoluteDimension:88.0]];
         NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:itemSize];
@@ -634,6 +685,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 
 #pragma mark - Active Search Overlay（1:1 对齐图 1、图 2、图 5）
 
+/// 构建独立覆盖在浏览态之上的激活搜索浮层（包含顶栏输入框、可折叠 Chip 筛选栏与统一列表）
 - (void)setupActiveSearchOverlay {
     _activeSearchOverlay = [[UIView alloc] init];
     _activeSearchOverlay.backgroundColor = [SCTheme backgroundColor];
@@ -665,6 +717,8 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     _activeTextField.layer.cornerRadius = 19.0;
     _activeTextField.returnKeyType = UIReturnKeySearch;
     // 关键：保持默认 autocorrectionType 与 spellCheckingType，确保中文拼音输入法候选栏完全正常
+    // 教学提示：切忌在中文搜索框随意设置 UITextAutocorrectionTypeNo / UITextSpellCheckingTypeNo 或在 shouldChangeCharactersInRange 拦截输入，
+    // 否则在部分系统版本下会导致九宫格/全键盘拼音联想候选条异常吞字或光标错位；配合 markedTextRange 判空即可完美兼容中文输入法
     _activeTextField.autocorrectionType = UITextAutocorrectionTypeDefault;
     _activeTextField.spellCheckingType = UITextSpellCheckingTypeDefault;
     _activeTextField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"想听什么？"
@@ -704,6 +758,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [_chipBarContainer mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(topBar.mas_bottom);
         make.left.right.equalTo(_activeSearchOverlay);
+        // 保存 height 约束引用，后续在 updateChipBarUI 中通过 mas_equalTo(48.0 / 0.0) 动态展开或折叠
         self.chipBarHeightConstraint = make.height.mas_equalTo(48.0);
     }];
 
@@ -792,6 +847,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 - (void)handleAvatarTap { if (self.onAvatarTap) self.onAvatarTap(); }
 - (void)handleCameraTap { [SCToast showMessage:@"扫码识别暂未支持"]; }
 
+/// 点击浏览态「想听什么？」白色入口条：显示激活浮层、加载 WCDB 搜索历史并弹出键盘
 - (void)handleOpenActiveSearch {
     self.activeSearchOverlay.hidden = NO;
     self.displayMode = SCSearchDisplayModeHistory;
@@ -801,6 +857,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [self.activeTextField becomeFirstResponder];
 }
 
+/// 点击浏览态分类卡片或发现标签时：直接带着预设词条与分类进入筛选结果态
 - (void)openActiveSearchWithQuery:(NSString *)query type:(SCSearchType)type {
     self.activeSearchOverlay.hidden = NO;
     self.activeTextField.text = query;
@@ -810,6 +867,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [self executeFilteredSearchForKeyword:query type:type reset:YES saveHistory:YES];
 }
 
+/// 点击搜索顶栏「←」退出搜索态：取消防抖定时、递增 searchToken 作废在途回调、清理输入状态并隐藏浮层
 - (void)handleCloseActiveSearch {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerLiveSuggest) object:nil];
     self.searchToken += 1;
@@ -823,6 +881,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     self.activeSearchOverlay.hidden = YES;
 }
 
+/// 点击输入框右侧「✕」清空输入：重置为历史记录列表并保持键盘弹出以便继续输入
 - (void)handleClearTextTap {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerLiveSuggest) object:nil];
     self.searchToken += 1;
@@ -839,6 +898,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [self.activeTextField becomeFirstResponder];
 }
 
+/// 从 WCDB 读取当前用户隔离的最近搜索关键字（后台查询，主线程回调）
 - (void)loadHistory {
     __weak typeof(self) weakSelf = self;
     [[SCLibraryManager sharedManager] fetchSearchHistoryWithCompletion:^(NSArray<NSString *> *keywords) {
@@ -849,11 +909,13 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     }];
 }
 
+/// 监听 UIControlEventEditingChanged：保护中文拼音组合态 + 320ms 防抖触发实时联想
 - (void)handleTextEditingChanged {
     self.clearTextButton.hidden = (self.activeTextField.text.length == 0);
-    // 正在拼写中文拼音时直接返回，不干扰候选词栏
+    // 正在拼写中文拼音时直接返回，不干扰候选词栏（markedTextRange 非空代表存在尚未上屏的高亮拼音串）
     if (self.activeTextField.markedTextRange != nil) return;
 
+    // 每次有效字符变化先撤销前一次尚未执行的防抖任务，仅保留最后一次输入后 320ms 的触发
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerLiveSuggest) object:nil];
     NSString *trimmed = [self.activeTextField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
@@ -871,8 +933,9 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [self performSelector:@selector(triggerLiveSuggest) withObject:nil afterDelay:0.32];
 }
 
-/// 图 5 实时联想：并发请求 /search/suggest + 艺人前 3 + 歌单前 5
+/// 图 5 实时联想：并发请求 /search/suggest + 艺人前 3 + 歌单前 5，通过 dispatch_group 聚合后统一刷新
 - (void)triggerLiveSuggest {
+    // 二次校验 markedTextRange，防止防抖延迟期间用户恰好开始新的拼音输入
     if (self.activeTextField.markedTextRange != nil) return;
     NSString *kw = [self.activeTextField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (kw.length == 0) return;
@@ -883,6 +946,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         return;
     }
 
+    // 递增并捕获当前令牌快照 myToken，用于丢弃慢于本轮的过期并发响应
     self.searchToken += 1;
     NSUInteger myToken = self.searchToken;
     self.activeKeyword = kw;
@@ -903,6 +967,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         dispatch_group_leave(group);
     }];
 
+    // 艺人预览与歌单预览各自使用独立的 SCSearchService 实例，避免互相触发 cancelCurrentSearch 导致并发请求被误取消
     SCSearchService *artistSvc = [[SCSearchService alloc] init];
     dispatch_group_enter(group);
     [artistSvc searchWithKeyword:kw type:SCSearchTypeArtist limit:3 offset:0 completion:^(NSArray * _Nullable items, BOOL hasMore, NSError * _Nullable error) {
@@ -920,6 +985,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     __weak typeof(self) weakSelf = self;
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
+        // 若控制器已销毁或期间用户已发起新一轮搜索/清空输入（searchToken 已变化），直接丢弃过期结果
         if (!strongSelf || strongSelf.searchToken != myToken) return;
         strongSelf.suggestWords = words;
         NSMutableArray *combined = [NSMutableArray array];
@@ -930,6 +996,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     });
 }
 
+/// 执行单分类分页搜索（/cloudsearch），支持首页重置与滚动分页追加，带 searchToken 竞态防护
 - (void)executeFilteredSearchForKeyword:(NSString *)keyword type:(SCSearchType)type reset:(BOOL)reset saveHistory:(BOOL)saveHistory {
     if (keyword.length == 0) return;
     if (saveHistory) {
@@ -956,6 +1023,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     __weak typeof(self) weakSelf = self;
     [self.searchService searchWithKeyword:keyword type:type limit:20 offset:self.currentOffset completion:^(NSArray * _Nullable items, BOOL hasMore, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
+        // 竞态检查：仅当令牌仍匹配时才应用结果，防止旧分类/旧关键词的慢响应覆盖当前列表
         if (!strongSelf || strongSelf.searchToken != myToken) return;
 
         strongSelf.isLoadingPage = NO;
@@ -987,6 +1055,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     }
 }
 
+/// 点击筛选栏最左侧「✕」解除单分类锁定，恢复展示全部 4 个分类 Chip 并按默认歌曲搜索刷新
 - (void)handleResetFilterChip {
     self.selectedTypeTag = -1;
     [self updateChipBarUI];
@@ -996,6 +1065,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     }
 }
 
+/// 同步更新 Chip 栏高度约束与胶囊显隐/高亮色（UIStackView 会自动折叠 hidden=YES 的子视图空间）
 - (void)updateChipBarUI {
     BOOL showChips = (self.displayMode == SCSearchDisplayModeFiltered);
     self.chipBarContainer.hidden = !showChips;
@@ -1013,6 +1083,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 
 #pragma mark - UITextFieldDelegate
 
+/// 用户按下键盘「搜索」键：取消未触发的防抖联想并直接执行精确筛选搜索
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerLiveSuggest) object:nil];
     [textField resignFirstResponder];
@@ -1168,6 +1239,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         return [self configureEntityCellForTableView:tableView indexPath:indexPath item:entity showArtistFollowPill:NO];
     }
 
+    // 筛选结果态末尾分页行：当 hasMore == YES 时多渲染 1 行「点击加载更多」
     if (indexPath.row >= (NSInteger)self.results.count) {
         UITableViewCell *loadMore = [tableView dequeueReusableCellWithIdentifier:@"MoreCell"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"MoreCell"];
         loadMore.backgroundColor = [UIColor clearColor];
@@ -1192,6 +1264,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     return [self configureEntityCellForTableView:tableView indexPath:indexPath item:item showArtistFollowPill:YES];
 }
 
+/// 统一装配艺人 / 歌单 / 专辑实体行并绑定右侧收藏或关注按钮回调（使用 __weak 防止 cell 强持有控制器）
 - (SCSearchEntityCell *)configureEntityCellForTableView:(UITableView *)tableView
                                               indexPath:(NSIndexPath *)indexPath
                                                    item:(id)item
@@ -1259,6 +1332,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         return;
     }
 
+    // 点击末尾「点击加载更多」行时触发下一页分页追加请求（由 isLoadingPage 防止重复触发）
     if (indexPath.row >= (NSInteger)self.results.count) {
         if (!self.isLoadingPage && self.hasMore) {
             SCSearchType type = (self.selectedTypeTag != -1) ? (SCSearchType)self.selectedTypeTag : SCSearchTypeSong;
@@ -1269,6 +1343,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 
     id item = self.results[indexPath.row];
     if ([item isKindOfClass:[SCSongModel class]]) {
+        // 点播搜索结果中的歌曲时将当前关键词写入搜索历史，并以当前列表为队列起播
         [[SCLibraryManager sharedManager] addSearchKeyword:self.activeKeyword];
         [[SCMusicPlayerManager sharedManager] playSongs:self.results startIndex:indexPath.row];
     } else {
@@ -1276,6 +1351,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     }
 }
 
+/// 按实体的模型类型（专辑 / 艺人 / 歌单）分别创建并 Push 对应详情页控制器
 - (void)openDetailForEntity:(id)item {
     if ([item isKindOfClass:[SCAlbumModel class]]) {
         [self.navigationController pushViewController:[[SCAlbumDetailViewController alloc] initWithAlbum:item] animated:YES];
@@ -1286,6 +1362,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     }
 }
 
+/// 仅在搜索历史模式下允许左滑删除单条历史记录，并同步删除 WCDB 中对应用户的记录
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.displayMode == SCSearchDisplayModeHistory && editingStyle == UITableViewCellEditingStyleDelete) {
         NSString *kw = self.searchHistory[indexPath.row];

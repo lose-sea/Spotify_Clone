@@ -2,6 +2,16 @@
 //  SCLibraryManager.m
 //  SpotifyClone
 //
+//  【音乐库与用户资产管理实现】
+//  核心知识点：
+//  1. 内存缓存 + 数据库异步持久化：
+//     如果每次渲染歌曲 Cell 的红心图标都去查一次 SQLite，主线程会频繁阻塞；
+//     因此本类在内存中维护了 4 个 NSMutableSet，在账号登录/切换时一次性从 WCDB 异步拉取 ID 集合。
+//     用户点击喜欢时，立即更新内存 Set（保证 UI 秒级响应），随后再异步写入 WCDB。
+//  2. 多账号与游客隔离：
+//     activeUserId 始终取当前登录用户的 userId（未登录时兜底为固定游客 ID @"guest"），
+//     并构造复合主键 "userId_type_targetId" 写入 WCDB，实现各账号数据完全独立、互不污染。
+//
 
 #import "SCLibraryManager.h"
 #import "SCUserManager.h"
@@ -11,9 +21,13 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
 
 @interface SCLibraryManager ()
 
+/// 当前活跃用户的“已喜欢歌曲 ID”内存索引集合（支持 O(1) 同步判断）
 @property (nonatomic, strong) NSMutableSet<NSString *> *likedSongIds;
+/// 当前活跃用户的“已关注艺人 ID”内存索引集合
 @property (nonatomic, strong) NSMutableSet<NSString *> *followedArtistIds;
+/// 当前活跃用户的“已收藏歌单 ID”内存索引集合
 @property (nonatomic, strong) NSMutableSet<NSString *> *favoritePlaylistIds;
+/// 当前活跃用户的“已收藏专辑 ID”内存索引集合
 @property (nonatomic, strong) NSMutableSet<NSString *> *favoriteAlbumIds;
 
 @end
@@ -36,6 +50,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
         _followedArtistIds = [NSMutableSet set];
         _favoritePlaylistIds = [NSMutableSet set];
         _favoriteAlbumIds = [NSMutableSet set];
+        // 监听账号变更（登录、注册、切换游客/演示账号、退出登录），自动重新加载对应用户的内存索引
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(reloadForCurrentUser)
                                                      name:SCUserDidChangeNotification
@@ -48,10 +63,12 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+/// 获取当前业务隔离所用的用户标识（未登录态兜底为游客固定 ID）
 - (NSString *)activeUserId {
     return [SCUserManager sharedManager].currentUser.userId ?: SCGuestUserId;
 }
 
+/// 清空旧账号的内存缓存，并从 WCDB 异步加载当前账号的 4 类收藏索引
 - (void)reloadForCurrentUser {
     [self.likedSongIds removeAllObjects];
     [self.followedArtistIds removeAllObjects];
@@ -60,6 +77,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
 
     NSString *uid = [self activeUserId];
     __weak typeof(self) weakSelf = self;
+    // 注意：SCDatabaseManager 的 completion 均保证在主线程回调，因此直接操作 NSMutableSet 是线程安全的
     [[SCDatabaseManager sharedManager] fetchFavoritesForUser:uid type:SCFavoriteTargetSong completion:^(NSArray<SCFavoriteRecord *> *records) {
         for (SCFavoriteRecord *r in records) [weakSelf.likedSongIds addObject:r.targetId];
         [weakSelf notifyChanged];
@@ -78,16 +96,22 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
     }];
 }
 
+#pragma mark - 内存索引同步查询
+
 - (BOOL)isSongLiked:(NSString *)songId { return songId.length > 0 && [self.likedSongIds containsObject:songId]; }
 - (BOOL)isArtistFollowed:(NSString *)artistId { return artistId.length > 0 && [self.followedArtistIds containsObject:artistId]; }
 - (BOOL)isPlaylistFavorited:(NSString *)playlistId { return playlistId.length > 0 && [self.favoritePlaylistIds containsObject:playlistId]; }
 - (BOOL)isAlbumFavorited:(NSString *)albumId { return albumId.length > 0 && [self.favoriteAlbumIds containsObject:albumId]; }
 
+#pragma mark - 收藏 / 关注写操作（乐观更新内存 + 异步写库）
+
 - (void)toggleLikeSong:(SCSongModel *)song completion:(void (^)(BOOL))completion {
     if (!song || song.songId.length == 0) return;
     NSString *uid = [self activeUserId];
+    // 先将歌曲元数据写入全局曲目表，确保后续在“已点赞的歌曲”页能查出完整歌名/歌手/封面
     [[SCDatabaseManager sharedManager] saveSong:song];
     if ([self isSongLiked:song.songId]) {
+        // 乐观更新：先从内存移除，再异步删除数据库记录并派发变更通知
         [self.likedSongIds removeObject:song.songId];
         [[SCDatabaseManager sharedManager] deleteFavoriteForUser:uid type:SCFavoriteTargetSong targetId:song.songId completion:^(BOOL ok) {
             [self notifyChanged];
@@ -160,6 +184,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
     }
 }
 
+/// 查询“喜欢的歌曲”详情列表：先从收藏表取出排序后的 songId，再批量反查全局歌曲表
 - (void)fetchLikedSongsWithCompletion:(void (^)(NSArray<SCSongModel *> *))completion {
     [[SCDatabaseManager sharedManager] fetchFavoritesForUser:[self activeUserId] type:SCFavoriteTargetSong completion:^(NSArray<SCFavoriteRecord *> *records) {
         NSMutableArray<NSString *> *ids = [NSMutableArray arrayWithCapacity:records.count];
@@ -174,6 +199,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
 
 #pragma mark - Custom Playlists
 
+/// 创建自建歌单：校验非空标题，使用 "local_<uuid>" 与在线歌单 ID 区分开，并绑定当前 userId
 - (void)createPlaylistWithName:(NSString *)name completion:(void (^)(SCPlaylistModel * _Nullable))completion {
     NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
@@ -268,6 +294,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
 
 #pragma mark - Helpers
 
+/// 构造收藏记录模型：通过 "userId_type_targetId" 复合主键实现多用户 + 多类型隔离且天然防重复插入
 - (SCFavoriteRecord *)buildRecordForUser:(NSString *)uid type:(SCFavoriteTargetType)type targetId:(NSString *)targetId title:(NSString *)title subtitle:(NSString *)subtitle cover:(NSString *)cover {
     SCFavoriteRecord *rec = [[SCFavoriteRecord alloc] init];
     rec.recordKey = [NSString stringWithFormat:@"%@_%ld_%@", uid, (long)type, targetId];
@@ -281,6 +308,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
     return rec;
 }
 
+/// 在主线程发送数据变更通知，确保所有 UI 观察者可安全刷新界面
 - (void)notifyChanged {
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:SCLibraryDidChangeNotification object:nil];

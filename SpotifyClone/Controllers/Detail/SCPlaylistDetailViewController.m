@@ -2,10 +2,12 @@
 //  SCPlaylistDetailViewController.m
 //  SpotifyClone
 //
-//  歌单详情页：
-//  - 用户自建歌单严格对照用户截图 1（我的歌单 1）：左侧 116×116 铅笔/封面方块 + 右侧标题与「更改」胶囊 +
-//    「+ 头像 用户名」+ 地球/分享图标 + 居中白底「+ 加入此歌单」主按钮 + 下方「推荐的歌曲」（右侧 ⊕ 一键加入）
-//  - 在线歌单 & 我喜欢的歌曲保留居中 196×196 大封面渐变头 + 绿色大播放键
+//  歌单详情页实现（统一承接在线歌单 / 本地 WCDB 自建歌单 / 我喜欢的歌曲）：
+//  - 双模板头部切换：
+//    1) 用户自建歌单严格对照用户截图 1（我的歌单 1）：左侧 116×116 铅笔/封面方块 + 右侧标题与「更改」胶囊 +
+//       「+ 头像 用户名」+ 地球/分享图标 + 居中白底「+ 加入此歌单」主按钮 + 下方「推荐的歌曲」（右侧 ⊕ 一键加入）
+//    2) 在线歌单 & 我喜欢的歌曲保留居中 196×196 大封面渐变头 + 封面主色动态取色渐变 + 绿色大播放键
+//  - 右上角更多菜单（仅自建歌单）：基于 iOS 15+ UISheetPresentationController 弹出 11 项半屏/全屏管理菜单
 //
 
 #import "SCPlaylistDetailViewController.h"
@@ -21,22 +23,38 @@
 #import <Masonry/Masonry.h>
 #import <SDWebImage/SDWebImage.h>
 
+#pragma mark - 私有扩展
+
 @interface SCPlaylistDetailViewController () <UITableViewDataSource, UITableViewDelegate>
 
+/// 当前展示的歌单模型（通过 isUserCreated 区分自建与在线歌单）
 @property (nonatomic, strong) SCPlaylistModel *playlist;
+/// 是否为「我喜欢的歌曲」系统虚拟歌单模式
 @property (nonatomic, assign) BOOL isLikedSongsMode;
+/// 自建歌单的本地公开/私密状态标记（用于管理菜单展示与切换提示）
 @property (nonatomic, assign) BOOL isPrivatePlaylist;
+/// 歌单内已包含的曲目列表
 @property (nonatomic, copy) NSArray<SCSongModel *> *songs;
+/// 自建歌单底部的「推荐的歌曲」列表（来自首页真实推荐流）
 @property (nonatomic, copy) NSArray<SCSongModel *> *recommendedSongs;
 
+/// 主列表（承载双模板 Header 与曲目/推荐分区）
 @property (nonatomic, strong) UITableView *tableView;
+/// 在线歌单请求时的居中加载指示器
 @property (nonatomic, strong) UIActivityIndicatorView *loadingView;
+/// 空歌单或网络报错提示文本
 @property (nonatomic, strong) UILabel *emptyLabel;
+/// 空态时引导用户返回主页发现歌单的白底胶囊按钮
 @property (nonatomic, strong) UIButton *goHomeButton;
+/// 标准头部（在线歌单/我喜欢的歌曲）的背景渐变层，用于异步取色后动态替换顶部主色
 @property (nonatomic, strong) CAGradientLayer *standardHeaderGradient;
+/// 歌单封面视图（自建歌单为空时展示铅笔占位图标）
 @property (nonatomic, strong) UIImageView *headerCoverView;
+/// 歌单标题标签
 @property (nonatomic, strong) UILabel *headerTitleLabel;
+/// 元信息标签（自建模式为创建者昵称；在线模式为简介 + 曲目数）
 @property (nonatomic, strong) UILabel *headerMetaLabel;
+/// 标准头部左下角的歌单收藏切换按钮（我喜欢的歌曲模式下隐藏）
 @property (nonatomic, strong) UIButton *favButton;
 
 @end
@@ -53,6 +71,7 @@
     return self;
 }
 
+/// 构造「我喜欢的歌曲」系统歌单哨兵模型，使用固定 "__liked_songs__" ID 区分于在线歌单
 + (instancetype)likedSongsController {
     SCPlaylistModel *liked = [[SCPlaylistModel alloc] init];
     liked.playlistId = @"__liked_songs__";
@@ -71,6 +90,7 @@
     [self setupTopBar];
     [self bindNotifications];
     [self loadData];
+    // 仅用户自建歌单下方加载「推荐的歌曲」，方便快速向新歌单添歌
     if (self.playlist.isUserCreated) {
         [self loadRecommendedSongs];
     }
@@ -80,6 +100,9 @@
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+#pragma mark - UI 构建（顶栏 & 双模板头部）
+
+/// 构建悬浮于安全区顶部的返回按钮；自建歌单额外在右侧放置「···」管理菜单入口
 - (void)setupTopBar {
     UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     backBtn.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.45];
@@ -112,6 +135,7 @@
     }
 }
 
+/// 初始化 UITableView，根据 isUserCreated 切换双模板 tableHeaderView，并初始化加载/空态控件
 - (void)setupTableView {
     _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _tableView.backgroundColor = [SCTheme backgroundColor];
@@ -119,8 +143,10 @@
     _tableView.dataSource = self;
     _tableView.delegate = self;
     _tableView.rowHeight = 64.0;
+    // 底部预留 MiniPlayer 悬浮栏空间
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 30.0, 0);
     [_tableView registerClass:[SCSongTableViewCell class] forCellReuseIdentifier:@"SongCell"];
+    // 双模板核心切换点：自建歌单走左图右文管理头，在线/我喜欢的歌曲走居中大封面渐变头
     _tableView.tableHeaderView = self.playlist.isUserCreated ? [self buildUserPlaylistHeader] : [self buildStandardHeaderView];
     [self.view addSubview:_tableView];
 
@@ -313,11 +339,13 @@
     return header;
 }
 
+/// 模板 B：在线歌单 &「我喜欢的歌曲」标准居中大封面渐变头部
 - (UIView *)buildStandardHeaderView {
     CGFloat width = CGRectGetWidth(UIScreen.mainScreen.bounds);
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 404.0)];
     header.backgroundColor = [SCTheme backgroundColor];
 
+    // 渐变层：我喜欢的歌曲固定使用标志性深紫渐变；在线歌单先用默认酒红兜底，图片下载后动态取主色替换
     CAGradientLayer *grad = [CAGradientLayer layer];
     grad.frame = header.bounds;
     UIColor *topTint = self.isLikedSongsMode ? [SCTheme colorWithHex:0x3F2B96 alpha:1.0] : [SCTheme colorWithHex:0x4A2338 alpha:1.0];
@@ -406,6 +434,7 @@
     return header;
 }
 
+/// 根据当前模式（自建 / 我喜欢的 / 在线）刷新头部封面、元信息、渐变主色及收藏图标
 - (void)updateHeaderUI {
     self.headerTitleLabel.text = self.playlist.name;
     if (self.playlist.isUserCreated) {
@@ -414,6 +443,7 @@
             self.headerCoverView.contentMode = UIViewContentModeScaleAspectFill;
             [self.headerCoverView sd_setImageWithURL:[SCURLHelper imageURLWithString:self.playlist.coverURL size:300]];
         } else {
+            // 新建空歌单尚未添加歌曲时展示铅笔编辑占位图
             self.headerCoverView.contentMode = UIViewContentModeCenter;
             UIImageSymbolConfiguration *penCfg = [UIImageSymbolConfiguration configurationWithPointSize:34.0 weight:UIImageSymbolWeightLight];
             self.headerCoverView.image = [UIImage systemImageNamed:@"pencil" withConfiguration:penCfg];
@@ -433,6 +463,7 @@
         [self.headerCoverView sd_setImageWithURL:url
                                 placeholderImage:[UIImage systemImageNamed:@"music.note.list"]
                                        completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
+            // 图片解码完成后从封面提取深色主色调，动态平滑刷新顶部 CAGradientLayer
             UIColor *dominant = [SCTheme dominantDarkTintFromImage:image fallback:[SCTheme colorWithHex:0x4A2338 alpha:1.0]];
             weakSelf.standardHeaderGradient.colors = @[(id)dominant.CGColor, (id)[SCTheme backgroundColor].CGColor];
         }];
@@ -444,6 +475,9 @@
     self.favButton.tintColor = fav ? [SCTheme brandGreenColor] : [SCTheme textSecondaryColor];
 }
 
+#pragma mark - 通知监听与数据加载
+
+/// 绑定播放器切歌与资料库变更通知，保持页面状态实时同步
 - (void)bindNotifications {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadVisibleState) name:SCPlayerTrackDidChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLibraryUpdate) name:SCLibraryDidChangeNotification object:nil];
@@ -451,6 +485,7 @@
 
 - (void)reloadVisibleState { [self.tableView reloadData]; }
 
+/// 资料库（点赞、歌单增删曲目、歌单收藏/重命名）变化时刷新头部，并在本地模式下重载曲目
 - (void)handleLibraryUpdate {
     [self updateHeaderUI];
     if (self.isLikedSongsMode || self.playlist.isUserCreated) {
@@ -458,6 +493,7 @@
     }
 }
 
+/// 按歌单类型分三路加载数据：1) 我喜欢的歌曲（WCDB） 2) 自建歌单（WCDB） 3) 在线歌单（网络 API）
 - (void)loadData {
     __weak typeof(self) weakSelf = self;
     if (self.isLikedSongsMode) {
@@ -474,6 +510,7 @@
     if (self.playlist.isUserCreated) {
         [[SCLibraryManager sharedManager] fetchSongsInPlaylistId:self.playlist.playlistId completion:^(NSArray<SCSongModel *> *songs) {
             weakSelf.songs = songs;
+            // 若歌单已有曲目，自动取首曲封面作为歌单封面展示
             if (songs.firstObject.coverURL.length > 0) {
                 weakSelf.playlist.coverURL = songs.firstObject.coverURL;
             }
@@ -521,11 +558,13 @@
 
 - (void)handleBack { [self.navigationController popViewControllerAnimated:YES]; }
 
+/// 空歌单时跳回主 Tab 第 0 项（主页）
 - (void)handleGoHome {
     [self.navigationController popToRootViewControllerAnimated:NO];
     self.tabBarController.selectedIndex = 0;
 }
 
+/// 顺序播放歌单全部曲目
 - (void)handlePlayAll {
     if (self.songs.count == 0) {
         [SCToast showMessage:@"歌单暂无歌曲，点击下方推荐曲目右侧 + 即可添加"];
@@ -534,6 +573,7 @@
     [[SCMusicPlayerManager sharedManager] playSongs:self.songs startIndex:0];
 }
 
+/// 切换队列播放模式为随机播放，并随机抽取一首作为起始曲目
 - (void)handleShufflePlay {
     if (self.songs.count == 0) return;
     [SCMusicPlayerManager sharedManager].queueManager.playMode = SCPlayModeShuffle;
@@ -542,23 +582,27 @@
     [SCToast showMessage:@"已开启随机播放"];
 }
 
+/// 切换在线歌单收藏状态（写入 WCDB 并触发 SCLibraryDidChangeNotification）
 - (void)handleToggleFavorite {
     [[SCLibraryManager sharedManager] toggleFavoritePlaylist:self.playlist completion:^(BOOL isFavorited) {
         [SCToast showMessage:isFavorited ? @"已收藏歌单至音乐库" : @"已取消收藏歌单"];
     }];
 }
 
+/// 点击「+ 加入此歌单」主按钮，切换至搜索 Tab 引导用户搜歌并添加
 - (void)handleJumpToAddSongs {
     self.tabBarController.selectedIndex = 1;
     [SCToast showMessage:@"搜索歌曲后点右侧 ⋮ 选择「添加到自建歌单」"];
 }
 
+/// 调起系统原生分享面板（UIActivityViewController）分享歌单名称
 - (void)handleSharePlaylist {
     NSString *text = [NSString stringWithFormat:@"推荐我的 SpotifyClone 歌单：《%@》", self.playlist.name];
     UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[text] applicationActivities:nil];
     [self presentViewController:vc animated:YES completion:nil];
 }
 
+/// 弹出深色输入框弹窗修改自建歌单名称并持久化到 WCDB
 - (void)handleRenameDirect {
     UIAlertController *rename = [UIAlertController alertControllerWithTitle:@"更改歌单名称" message:nil preferredStyle:UIAlertControllerStyleAlert];
     rename.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -577,6 +621,7 @@
     [self presentViewController:rename animated:YES completion:nil];
 }
 
+/// 弹出自建歌单 11 项管理菜单（基于 iOS 15+ UISheetPresentationController 实现半屏/全屏两档拖拽吸附）
 - (void)handlePlaylistManage {
     UIViewController *sheetVC = [[UIViewController alloc] init];
     sheetVC.view.backgroundColor = [SCTheme surfaceElevatedColor];
@@ -680,6 +725,7 @@
     UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:19.0 weight:UIImageSymbolWeightRegular];
     for (NSDictionary *item in menuItems) {
         UIButton *rowBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        // 借用 accessibilityIdentifier / accessibilityLabel 传递动作 ID 与展示名称，省去额外子类或关联对象
         rowBtn.accessibilityIdentifier = item[@"id"];
         rowBtn.accessibilityLabel = item[@"title"];
         rowBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
@@ -698,6 +744,7 @@
 
     sheetVC.modalPresentationStyle = UIModalPresentationPageSheet;
     if (@available(iOS 15.0, *)) {
+        // 配置原生抽屉式半屏/全屏交互：默认支持中档与大档拖拽、顶部抓手指示条及 18pt 圆角
         UISheetPresentationController *sheet = sheetVC.sheetPresentationController;
         sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
         sheet.prefersGrabberVisible = YES;
@@ -706,6 +753,7 @@
     [self presentViewController:sheetVC animated:YES completion:nil];
 }
 
+/// 响应管理半屏菜单行点击：先 dismiss 当前 sheetVC，在完成回调中再弹出后续 Alert/Share（避免同时 present 两个模态视图冲突）
 - (void)handleManageSheetRowTap:(UIButton *)sender {
     NSString *actionId = sender.accessibilityIdentifier ?: @"";
     NSString *title = sender.accessibilityLabel ?: @"该功能";
@@ -783,6 +831,7 @@
 
         __weak typeof(self) weakSelf = self;
         cell.onMoreTap = ^{
+            // 自建歌单传入 removablePlaylistId，使歌曲操作弹窗中额外显示「从此歌单移除」选项
             [SCSongActionHelper presentActionsForSong:song
                                    fromViewController:weakSelf
                                   removablePlaylistId:(weakSelf.playlist.isUserCreated ? weakSelf.playlist.playlistId : nil)
@@ -826,6 +875,7 @@
         [cell.contentView addSubview:s];
         [cell.contentView addSubview:addBtn];
 
+        // 仅在 Cell 首次创建时建立 Masonry 约束，复用时只更新子视图内容
         [iv mas_makeConstraints:^(MASConstraintMaker *make) {
             make.left.equalTo(cell.contentView).offset(SCMarginHorizontal);
             make.centerY.equalTo(cell.contentView);
@@ -855,11 +905,13 @@
 
     t.text = song.name;
     s.text = song.artistName;
+    // 将行号索引暂存于按钮 accessibilityValue，避免因 Cell 复用产生错误引用
     addBtn.accessibilityValue = [NSString stringWithFormat:@"%ld", (long)indexPath.row];
     [iv sd_setImageWithURL:[SCURLHelper imageURLWithString:song.coverURL size:160] placeholderImage:[UIImage systemImageNamed:@"music.note"]];
     return cell;
 }
 
+/// 一键将推荐曲目写入 WCDB 自建歌单关联表，并刷新当前歌单曲目列表与封面
 - (void)handleQuickAddRecommended:(UIButton *)sender {
     NSInteger row = sender.accessibilityValue.integerValue;
     if (row < 0 || row >= (NSInteger)self.recommendedSongs.count) return;
