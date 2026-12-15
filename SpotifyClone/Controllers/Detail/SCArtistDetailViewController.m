@@ -111,6 +111,111 @@
 
 @end
 
+#pragma mark - 加载骨架屏占位 Cell（空框占位 + 呼吸微光动画）
+
+/// 艺人详情页数据加载期间展示的深色空框占位行，防止空白等待或分区标题重叠
+@interface SCArtistSkeletonCell : UITableViewCell
+/// 切换歌曲行（48×48）或专辑行（56×56）占位框尺寸并启动呼吸微光动画
+- (void)configureForAlbumStyle:(BOOL)isAlbum;
+@end
+
+@implementation SCArtistSkeletonCell {
+    UIView *_coverPlaceholder;
+    UIView *_titlePlaceholder;
+    UIView *_subtitlePlaceholder;
+    MASConstraint *_coverWidthConstraint;
+    MASConstraint *_coverHeightConstraint;
+}
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+
+        _coverPlaceholder = [[UIView alloc] init];
+        _coverPlaceholder.backgroundColor = [SCTheme cardColor];
+        _coverPlaceholder.layer.cornerRadius = SCCornerRadiusSmall;
+        _coverPlaceholder.clipsToBounds = YES;
+
+        _titlePlaceholder = [[UIView alloc] init];
+        _titlePlaceholder.backgroundColor = [SCTheme cardColor];
+        _titlePlaceholder.layer.cornerRadius = SCCornerRadiusSmall;
+
+        _subtitlePlaceholder = [[UIView alloc] init];
+        _subtitlePlaceholder.backgroundColor = [SCTheme cardColor];
+        _subtitlePlaceholder.layer.cornerRadius = SCCornerRadiusSmall;
+
+        [self.contentView addSubview:_coverPlaceholder];
+        [self.contentView addSubview:_titlePlaceholder];
+        [self.contentView addSubview:_subtitlePlaceholder];
+
+        [_coverPlaceholder mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(self.contentView).offset(SCMarginHorizontal);
+            make.centerY.equalTo(self.contentView);
+            _coverWidthConstraint = make.width.mas_equalTo(48.0);
+            _coverHeightConstraint = make.height.mas_equalTo(48.0);
+        }];
+        [_titlePlaceholder mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(_coverPlaceholder.mas_right).offset(12.0);
+            make.bottom.equalTo(self.contentView.mas_centerY).offset(-2.0);
+            make.width.equalTo(self.contentView).multipliedBy(0.58);
+            make.height.mas_equalTo(14.0);
+        }];
+        [_subtitlePlaceholder mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(_titlePlaceholder);
+            make.top.equalTo(self.contentView.mas_centerY).offset(4.0);
+            make.width.equalTo(self.contentView).multipliedBy(0.36);
+            make.height.mas_equalTo(11.0);
+        }];
+    }
+    return self;
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    [self stopPulseAnimation];
+}
+
+- (void)willMoveToWindow:(UIWindow *)newWindow {
+    [super willMoveToWindow:newWindow];
+    if (!newWindow) {
+        [self stopPulseAnimation];
+    } else {
+        [self startPulseAnimation];
+    }
+}
+
+- (void)configureForAlbumStyle:(BOOL)isAlbum {
+    CGFloat size = isAlbum ? 56.0 : 48.0;
+    _coverWidthConstraint.mas_equalTo(size);
+    _coverHeightConstraint.mas_equalTo(size);
+    [self startPulseAnimation];
+}
+
+- (void)startPulseAnimation {
+    NSArray<UIView *> *boxes = @[_coverPlaceholder, _titlePlaceholder, _subtitlePlaceholder];
+    for (UIView *box in boxes) {
+        if ([box.layer animationForKey:@"sc.skeleton.pulse"]) continue;
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        pulse.fromValue = @1.0;
+        pulse.toValue = @0.45;
+        pulse.duration = 0.85;
+        pulse.autoreverses = YES;
+        pulse.repeatCount = HUGE_VALF;
+        pulse.removedOnCompletion = NO;
+        [box.layer addAnimation:pulse forKey:@"sc.skeleton.pulse"];
+    }
+}
+
+- (void)stopPulseAnimation {
+    [_coverPlaceholder.layer removeAnimationForKey:@"sc.skeleton.pulse"];
+    [_titlePlaceholder.layer removeAnimationForKey:@"sc.skeleton.pulse"];
+    [_subtitlePlaceholder.layer removeAnimationForKey:@"sc.skeleton.pulse"];
+}
+
+@end
+
 #pragma mark - SCArtistDetailViewController
 
 @interface SCArtistDetailViewController () <UITableViewDataSource, UITableViewDelegate>
@@ -136,6 +241,8 @@
 @property (nonatomic, strong) UILabel *bioLabel;
 /// 关注/已关注切换按钮
 @property (nonatomic, strong) UIButton *followButton;
+/// 详情数据请求中标志（YES 时在歌曲与专辑分区展示骨架屏占位框）
+@property (nonatomic, assign) BOOL isLoading;
 
 @end
 
@@ -180,6 +287,7 @@
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 34.0, 0);
     [_tableView registerClass:[SCSongTableViewCell class] forCellReuseIdentifier:@"SongCell"];
     [_tableView registerClass:[SCArtistAlbumCell class] forCellReuseIdentifier:@"AlbumCell"];
+    [_tableView registerClass:[SCArtistSkeletonCell class] forCellReuseIdentifier:@"SkeletonCell"];
     _tableView.tableHeaderView = [self buildHeader];
     [self.view addSubview:_tableView];
     [_tableView mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(self.view); }];
@@ -316,19 +424,27 @@
 
 /// 并发拉取或聚合艺人详情、热门歌曲、专辑列表及完整简介
 - (void)loadArtist {
+    self.isLoading = YES;
+    [self.tableView reloadData];
+
     __weak typeof(self) weakSelf = self;
     [SCMusicService fetchArtistDetailWithId:self.artist.artistId completion:^(SCArtistModel * _Nullable artist, NSArray<SCSongModel *> * _Nullable hotSongs, NSArray<SCAlbumModel *> * _Nullable albums, NSString * _Nullable fullDesc, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.isLoading = NO;
+
         if (error && hotSongs.count == 0) {
+            [strongSelf.tableView reloadData];
             [SCToast showMessage:error.localizedDescription];
             return;
         }
-        if (artist) weakSelf.artist = artist;
+        if (artist) strongSelf.artist = artist;
         // 热门歌曲分区最多展示前 10 首代表作，与 Spotify 艺人页保持一致
-        weakSelf.hotSongs = hotSongs.count > 10 ? [hotSongs subarrayWithRange:NSMakeRange(0, 10)] : (hotSongs ?: @[]);
-        weakSelf.albums = albums ?: @[];
-        weakSelf.bioText = fullDesc ?: @"";
-        [weakSelf refreshHeader];
-        [weakSelf.tableView reloadData];
+        strongSelf.hotSongs = hotSongs.count > 10 ? [hotSongs subarrayWithRange:NSMakeRange(0, 10)] : (hotSongs ?: @[]);
+        strongSelf.albums = albums ?: @[];
+        strongSelf.bioText = fullDesc ?: @"";
+        [strongSelf refreshHeader];
+        [strongSelf.tableView reloadData];
     }];
 }
 
@@ -364,13 +480,21 @@
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (self.isLoading) {
+        return (section == 0) ? 5 : 3;
+    }
     if (section == 0) return (NSInteger)self.hotSongs.count;
     return (NSInteger)self.albums.count;
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    if (!self.isLoading) {
+        if (section == 0 && self.hotSongs.count == 0) return [[UIView alloc] init];
+        if (section == 1 && self.albums.count == 0) return [[UIView alloc] init];
+    }
     UIView *v = [[UIView alloc] init];
     v.backgroundColor = [SCTheme backgroundColor];
+    v.clipsToBounds = YES;
     UILabel *l = [[UILabel alloc] init];
     l.font = [SCTheme sectionTitleFont];
     l.textColor = [SCTheme textPrimaryColor];
@@ -384,6 +508,7 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    if (self.isLoading) return 44.0;
     // 在 UITableViewStyleGrouped 中返回 0.0 会触发系统默认分组间距，因此用极小正数 0.01 消除空分区的头部高度
     if (section == 0 && self.hotSongs.count == 0) return 0.01;
     if (section == 1 && self.albums.count == 0) return 0.01;
@@ -391,7 +516,10 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return (section == 0) ? 14.0 : 0.01;
+    if (section == 0 && (self.isLoading || self.hotSongs.count > 0)) {
+        return 14.0;
+    }
+    return 0.01;
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
@@ -403,6 +531,11 @@
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.isLoading) {
+        SCArtistSkeletonCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SkeletonCell" forIndexPath:indexPath];
+        [cell configureForAlbumStyle:(indexPath.section == 1)];
+        return cell;
+    }
     if (indexPath.section == 0) {
         SCSongTableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SongCell" forIndexPath:indexPath];
         SCSongModel *song = self.hotSongs[indexPath.row];
@@ -422,6 +555,7 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (self.isLoading) return;
     if (indexPath.section == 0) {
         [[SCMusicPlayerManager sharedManager] playSongs:self.hotSongs startIndex:indexPath.row];
     } else if (indexPath.section == 1) {
