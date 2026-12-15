@@ -1,15 +1,15 @@
 # SpotifyClone 逐文件深度学习路径指南
 
-> 本文档面向已具备 Objective-C 基础语法（类、属性、协议/代理、Block）的学习者，按照**“先配置骨架 → 再基础设施与数据模型 → 再网络与数据库 → 再业务与音频引擎 → 再通用组件 → 最后由简到繁啃页面控制器”**的科学顺序，把全项目 **54 组核心文件**逐一拆解，精确到**每个文件做什么、先看哪些核心方法、涉及哪些 iOS/OC 知识点**。
+> 本文档面向已具备 Objective-C 基础语法（类、属性、协议/代理、Block）的学习者，按照**“先配置骨架 → 再基础设施与数据模型 → 再网络与数据库 → 再业务与音频引擎 → 再通用组件 → 最后由简到繁啃页面控制器”**的科学顺序，把全项目 **54 组核心文件**（3 组工程配置 + 51 组源码，共 **101 个 `.h/.m/.mm` 文件**）逐一拆解，精确到**每个文件做什么、先看哪些核心方法、涉及哪些 iOS/OC 知识点**。当前仓库全部源码均已补充详尽的中文工程注释，读代码时可结合注释对照理解。
 >
-> 注：项目原有的 `Docs/LEARNING_ROADMAP.md` 记录的是“按开发阶段 0~11 推进的宏观总表”，本文档则专门作为**源码阅读顺序手册**，可直接按编号从 `01` 一路打卡到 `54`。
+> 注：如还没搞懂纯代码 Xcode 工程是怎么从零搭起来的，建议先读前置文档 `Docs/SETUP_AND_ESSENTIALS_GUIDE.md`；学习过程遇到高频原理疑问可参考 `Docs/question.md`；宏观阶段总表见 `Docs/LEARNING_ROADMAP.md`。本文档专门作为**源码阅读顺序手册**，可直接按编号从 `01` 一路打卡到 `54`。
 
 ---
 
 ## 一、学习前必看：为什么按这个顺序读？
 
 ### 1. 千万不要一上来就看首页或搜索页
-像 `SCHomeViewController.m`（约 37 KB）和 `SCSearchViewController.m`（约 64 KB）同时串联了 CompositionalLayout、网络防抖、WCDB 搜索历史、播放器联动、自定义 Cell 和弹窗菜单。如果直接硬啃大文件，很容易被满屏的跨模块调用劝退。
+像 `SCHomeViewController.m`（约 62 KB）和 `SCSearchViewController.m`（约 71 KB）同时串联了 CompositionalLayout、网络防抖、WCDB 搜索历史、播放器联动、自定义 Cell 和弹窗菜单。如果直接硬啃大文件，很容易被满屏的跨模块调用劝退。
 
 ### 2. 正确的“由底向上、先骨架后血肉”策略
 
@@ -93,7 +93,7 @@
   - `SCAPIBaseURL = $(SC_API_BASE_URL)`：把 `.xcconfig` 里的构建变量映射到运行时可读的 `Info.plist`。
   - `NSAppTransportSecurity` → `NSAllowsLocalNetworking = YES`：允许访问本机 HTTP 接口（`localhost:3000`）而不全盘放开不安全 HTTP。
   - `UIApplicationSceneManifest`：纯代码指定 `SceneDelegate`，完全脱离 Storyboard。
-  - `UIBackgroundModes` → `audio`：向系统申请后台音频播放权限。
+  - `UIBackgroundModes` → `audio`：向系统申请后台音频播放权限（注：深色外观是通过 `SceneDelegate` 中的 `window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark` 全局锁定，而不依赖 `Info.plist` 键值）。
 - **涉及知识点**：ATS（App Transport Security）、iOS 13+ 多窗口 Scene 生命周期配置、后台音频权限机制。
 
 ---
@@ -231,15 +231,15 @@
 #### 21. `SpotifyClone/Services/SCAPIConstants.h` & `.m`
 
 - **做什么的**：集中声明 20+ 个网易云接口路径常量，并从 `Info.plist` 动态读取 `SCAPIBaseURL`。
-- **重点看什么**：`+baseURLString` 读取 `[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SCAPIBaseURL"]` 的兜底逻辑。
-- **涉及知识点**：`NSBundle` 读取 Info.plist、常量集中管理。
+- **重点看什么**：`+baseURLString` 读取 `[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SCAPIBaseURL"]`，同时通过 `![configured containsString:@"$("]` 防御未展开 `.xcconfig` 占位符的安全兜底逻辑（回退到 `http://localhost:3000`）。
+- **涉及知识点**：`NSBundle` 读取 Info.plist、`.xcconfig` 占位符防御、常量集中管理。
 
 #### 22. `SpotifyClone/Services/SCNetworkManager.h` & `.m`
 
 - **做什么的**：基于 `AFNetworking 4.0.1` 的统一网络底盘（单例）。
 - **重点看什么**：
-  - `AFHTTPSessionManager` 配置（`baseURL`、12 秒超时、`acceptableContentTypes` 扩展）。
-  - `executeGET:parameters:allowAnonRetry:success:failure:`：遇到业务码 `301`（需要登录）时，自动调用 `/register/anonimous` 拿匿名游客 Cookie 并自动重试一次！
+  - `AFHTTPSessionManager` 初始化与序列化器配置（代码内已附带详细中文注释：`baseURL`、`AFHTTPRequestSerializer` 12 秒超时、`AFJSONResponseSerializer` 扩充 `text/plain` / `text/html` 白名单防解析报错）。
+  - `executeGET:parameters:allowAnonRetry:success:failure:`：遇到业务码 `301`（需要登录）时，自动调用 `/register/anonimous` 拿匿名游客 Cookie 并以 `allowAnonRetry = NO` 单次重试，防止无限递归。
   - 对 `NSURLErrorCancelled` 的特殊透传（让搜索防抖取消旧请求时不弹报错 Toast）。
 - **涉及知识点**：AFNetworking 封装、HTTP Cookie 机制、拦截器与自动重试（防死循环的 `allowAnonRetry` 标志）、自定义 `NSErrorDomain`、主线程回调保证。
 
@@ -381,9 +381,11 @@
 - **涉及知识点**：自定义容器控制器（View Controller Containment）、Masonry 动态约束、`UIPanGestureRecognizer` 速度/位移判定与多手势冲突治理。
 
 #### 39. `SpotifyClone/Controllers/Drawer/SCSideDrawerViewController.h` & `.m`
-- **做什么的**：左侧 82% 宽度的个人菜单抽屉（个人资料、最近播放、下载内容、设置和隐私、退出登录）。
-- **重点看什么**：监听 `SCUserDidChangeNotification` 实时同步昵称与头像，通过 `onMenuAction` Block 把菜单点击回传给 `SCAppCoordinator` 统一路由。
-- **涉及知识点**：枚举驱动路由（`SCDrawerMenuAction`）、UI 与路由解耦。
+- **做什么的**：左侧 82% 宽度的个人菜单抽屉（顶部融合账号卡 + 中部可滚动菜单区 + 底部固定「退出登录」栏）。
+- **重点看什么**：
+  - 三段式布局改造：顶部账号融合卡、中间 `UIScrollView`（设置 `contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever` 避免安全区自动偏移错位）容纳收听统计/最近播放/更新/设置/下载内容/活动/消息引导、**底部固定 `bottomBar` 放置红色胶囊「退出登录」按钮**（始终锚定 `mas_safeAreaLayoutGuideBottom`，不被长列表滚动遮挡）。
+  - 监听 `SCUserDidChangeNotification` 实时同步昵称与头像，通过 `onMenuAction` Block 把菜单点击回传给 `SCAppCoordinator` 统一路由。
+- **涉及知识点**：枚举驱动路由（`SCDrawerMenuAction`）、固定底栏 + 滚动区上下防遮挡约束、`UIScrollViewContentInsetAdjustmentNever`、UI 与路由解耦。
 
 #### 40. `SpotifyClone/Controllers/Main/SCMainTabBarController.h` & `.m`
 - **做什么的**：5 Tab 主容器（主页 / 搜索 / 音乐库 / Premium / 创建(+)），同时全局挂载悬浮的 `SCMiniPlayerView`。
@@ -456,8 +458,8 @@
 
 #### 50. `SpotifyClone/Controllers/Detail/SCArtistDetailViewController.h` & `.m`
 - **做什么的**：艺人详情页（艺人头图、关注/取消关注、热门歌曲、专辑列表与艺人简介）。
-- **重点看什么**：单页聚合展示多接口数据（`/artists` + `/artist/album` + `/artist/desc`），以及关注状态与 `SCLibraryManager` 的实时同步。
-- **涉及知识点**：多区块 `UITableView` 分区管理（`numberOfSectionsInTableView:`）。
+- **重点看什么**：单页聚合展示多接口数据（`/artists` + `/artist/album` + `/artist/desc`），关注状态与 `SCLibraryManager` 实时同步，以及专辑行使用系统原生 `UITableViewCellAccessoryDisclosureIndicator` 精简自定义箭头子视图。
+- **涉及知识点**：多区块 `UITableView` 分区管理（`numberOfSectionsInTableView:`）、系统原生 `accessoryType` 复用。
 
 #### 51. `SpotifyClone/Controllers/Detail/SCPlaylistDetailViewController.h` & `.m`
 - **做什么的**：歌单详情页，同时兼容**在线歌单、用户自建歌单、「我喜欢的歌曲」虚拟歌单**三种模式。
