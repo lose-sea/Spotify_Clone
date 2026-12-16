@@ -27,6 +27,8 @@
 
 #pragma mark - Task Cancellation
 
+
+// 主动掐掉当前还在网络中飞行的主搜索请求。
 - (void)cancelCurrentSearch {
     [self.activeSearchTask cancel];
     self.activeSearchTask = nil;
@@ -52,7 +54,8 @@
         @"limit": @(limit),
         @"offset": @(offset)
     };
-
+    
+    
     self.activeSearchTask = [[SCNetworkManager sharedManager] GET:SCAPIPathCloudSearch
                                                        parameters:params
                                                           success:^(NSDictionary *res) {

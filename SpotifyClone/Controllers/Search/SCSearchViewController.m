@@ -523,7 +523,15 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)reloadTable { [self.tableView reloadData]; }
+- (void)reloadTable {
+    if ([NSThread isMainThread]) {
+        [self.tableView reloadData];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.tableView reloadData];
+        });
+    }
+}
 
 /// 刷新左上角用户头像文字与背景色（游客模式为棕褐色，正式账号为蓝色）
 - (void)refreshAvatar {
@@ -847,14 +855,23 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 - (void)handleAvatarTap { if (self.onAvatarTap) self.onAvatarTap(); }
 - (void)handleCameraTap { [SCToast showMessage:@"扫码识别暂未支持"]; }
 
+/// 统一同步切换列表展示模式：先同步 displayMode 并立即 reloadData 对齐 UITableView 行数缓存，再更新筛选栏高度约束并按需复位滚动位置
+- (void)switchToDisplayMode:(SCSearchDisplayMode)mode resetScroll:(BOOL)resetScroll {
+    self.displayMode = mode;
+    [self.tableView reloadData];
+    [self updateChipBarUI];
+    if (resetScroll) {
+        CGFloat topOffset = -self.tableView.contentInset.top;
+        [self.tableView setContentOffset:CGPointMake(0.0, topOffset) animated:NO];
+    }
+}
+
 /// 点击浏览态「想听什么？」白色入口条：显示激活浮层、加载 WCDB 搜索历史并弹出键盘
 - (void)handleOpenActiveSearch {
     self.activeSearchOverlay.hidden = NO;
-    self.displayMode = SCSearchDisplayModeHistory;
     self.selectedTypeTag = -1;
     self.stateLabel.hidden = YES;
-    [self updateChipBarUI];
-    [self.tableView reloadData];
+    [self switchToDisplayMode:SCSearchDisplayModeHistory resetScroll:YES];
     [self loadHistory];
     [self.activeTextField becomeFirstResponder];
 }
@@ -869,21 +886,24 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [self executeFilteredSearchForKeyword:query type:type reset:YES saveHistory:YES];
 }
 
-/// 点击搜索顶栏「←」退出搜索态：取消防抖定时、递增 searchToken 作废在途回调、清理输入状态并隐藏浮层
+/// 点击搜索顶栏「←」退出搜索态：取消防抖定时、递增 searchToken 作废在途回调、先隐藏浮层并清理缓存再同步重置列表
 - (void)handleCloseActiveSearch {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(triggerLiveSuggest) object:nil];
     self.searchToken += 1;
-    [self.activeTextField resignFirstResponder];
-    self.activeTextField.text = @"";
-    self.clearTextButton.hidden = YES;
+    self.activeSearchOverlay.hidden = YES;
     [self.searchService cancelCurrentSearch];
     [self.loadingView stopAnimating];
-    self.displayMode = SCSearchDisplayModeHistory;
+    self.activeTextField.text = @"";
+    self.clearTextButton.hidden = YES;
     self.selectedTypeTag = -1;
     self.stateLabel.hidden = YES;
-    [self updateChipBarUI];
-    [self.tableView reloadData];
-    self.activeSearchOverlay.hidden = YES;
+    self.hasMore = NO;
+    self.isLoadingPage = NO;
+    [self.results removeAllObjects];
+    self.suggestWords = @[];
+    self.suggestEntities = @[];
+    [self switchToDisplayMode:SCSearchDisplayModeHistory resetScroll:YES];
+    [self.activeTextField resignFirstResponder];
 }
 
 /// 点击输入框右侧「✕」清空输入：重置为历史记录列表并保持键盘弹出以便继续输入
@@ -894,12 +914,15 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [self.loadingView stopAnimating];
     self.activeTextField.text = @"";
     self.clearTextButton.hidden = YES;
-    self.displayMode = SCSearchDisplayModeHistory;
     self.selectedTypeTag = -1;
     self.stateLabel.hidden = YES;
-    [self updateChipBarUI];
+    self.hasMore = NO;
+    self.isLoadingPage = NO;
+    [self.results removeAllObjects];
+    self.suggestWords = @[];
+    self.suggestEntities = @[];
+    [self switchToDisplayMode:SCSearchDisplayModeHistory resetScroll:YES];
     [self loadHistory];
-    [self.tableView reloadData];
     [self.activeTextField becomeFirstResponder];
 }
 
@@ -907,7 +930,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 - (void)loadHistory {
     __weak typeof(self) weakSelf = self;
     [[SCLibraryManager sharedManager] fetchSearchHistoryWithCompletion:^(NSArray<NSString *> *keywords) {
-        weakSelf.searchHistory = keywords;
+        weakSelf.searchHistory = keywords ?: @[];
         if (weakSelf.displayMode == SCSearchDisplayModeHistory) {
             [weakSelf.tableView reloadData];
         }
@@ -927,12 +950,15 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         self.searchToken += 1;
         [self.searchService cancelCurrentSearch];
         [self.loadingView stopAnimating];
-        self.displayMode = SCSearchDisplayModeHistory;
         self.selectedTypeTag = -1;
         self.stateLabel.hidden = YES;
-        [self updateChipBarUI];
+        self.hasMore = NO;
+        self.isLoadingPage = NO;
+        [self.results removeAllObjects];
+        self.suggestWords = @[];
+        self.suggestEntities = @[];
+        [self switchToDisplayMode:SCSearchDisplayModeHistory resetScroll:YES];
         [self loadHistory];
-        [self.tableView reloadData];
         return;
     }
     [self performSelector:@selector(triggerLiveSuggest) withObject:nil afterDelay:0.32];
@@ -955,11 +981,10 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     self.searchToken += 1;
     NSUInteger myToken = self.searchToken;
     self.activeKeyword = kw;
-    self.displayMode = SCSearchDisplayModeSuggest;
     self.stateLabel.hidden = YES;
-    [self updateChipBarUI];
-    // 切换为联想模式后立即同步刷新表视图，防止旧模式行数缓存触发数据源越界
-    [self.tableView reloadData];
+    self.suggestWords = @[];
+    self.suggestEntities = @[];
+    [self switchToDisplayMode:SCSearchDisplayModeSuggest resetScroll:YES];
 
     dispatch_group_t group = dispatch_group_create();
     __block NSArray<NSString *> *words = @[];
@@ -1015,19 +1040,17 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     NSUInteger myToken = self.searchToken;
     self.activeKeyword = keyword;
     BOOL modeChanged = (self.displayMode != SCSearchDisplayModeFiltered);
-    self.displayMode = SCSearchDisplayModeFiltered;
     self.isLoadingPage = YES;
     self.stateLabel.hidden = YES;
-    [self updateChipBarUI];
 
     if (reset) {
         self.currentOffset = 0;
         self.hasMore = NO;
         [self.results removeAllObjects];
-        [self.tableView reloadData];
+        [self switchToDisplayMode:SCSearchDisplayModeFiltered resetScroll:YES];
         [self.loadingView startAnimating];
     } else if (modeChanged) {
-        [self.tableView reloadData];
+        [self switchToDisplayMode:SCSearchDisplayModeFiltered resetScroll:NO];
     }
 
     __weak typeof(self) weakSelf = self;
