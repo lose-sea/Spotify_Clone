@@ -852,7 +852,9 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     self.activeSearchOverlay.hidden = NO;
     self.displayMode = SCSearchDisplayModeHistory;
     self.selectedTypeTag = -1;
+    self.stateLabel.hidden = YES;
     [self updateChipBarUI];
+    [self.tableView reloadData];
     [self loadHistory];
     [self.activeTextField becomeFirstResponder];
 }
@@ -878,6 +880,9 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [self.loadingView stopAnimating];
     self.displayMode = SCSearchDisplayModeHistory;
     self.selectedTypeTag = -1;
+    self.stateLabel.hidden = YES;
+    [self updateChipBarUI];
+    [self.tableView reloadData];
     self.activeSearchOverlay.hidden = YES;
 }
 
@@ -953,6 +958,8 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     self.displayMode = SCSearchDisplayModeSuggest;
     self.stateLabel.hidden = YES;
     [self updateChipBarUI];
+    // 切换为联想模式后立即同步刷新表视图，防止旧模式行数缓存触发数据源越界
+    [self.tableView reloadData];
 
     dispatch_group_t group = dispatch_group_create();
     __block NSArray<NSString *> *words = @[];
@@ -1007,6 +1014,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     self.searchToken += 1;
     NSUInteger myToken = self.searchToken;
     self.activeKeyword = keyword;
+    BOOL modeChanged = (self.displayMode != SCSearchDisplayModeFiltered);
     self.displayMode = SCSearchDisplayModeFiltered;
     self.isLoadingPage = YES;
     self.stateLabel.hidden = YES;
@@ -1018,6 +1026,8 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         [self.results removeAllObjects];
         [self.tableView reloadData];
         [self.loadingView startAnimating];
+    } else if (modeChanged) {
+        [self.tableView reloadData];
     }
 
     __weak typeof(self) weakSelf = self;
@@ -1217,12 +1227,17 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
             cell.imageView.tintColor = [SCTheme textSecondaryColor];
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
         }
-        cell.textLabel.text = self.searchHistory[indexPath.row];
+        cell.textLabel.text = (indexPath.row >= 0 && indexPath.row < (NSInteger)self.searchHistory.count)
+            ? self.searchHistory[indexPath.row]
+            : @"";
         return cell;
     }
 
     if (self.displayMode == SCSearchDisplayModeSuggest) {
         if (indexPath.section == 0) {
+            if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.suggestWords.count) {
+                return [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            }
             SCSearchSuggestCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SuggestCell" forIndexPath:indexPath];
             NSString *word = self.suggestWords[indexPath.row];
             [cell configureWithSuggestion:word prefix:self.activeKeyword];
@@ -1235,12 +1250,15 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
             };
             return cell;
         }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.suggestEntities.count) {
+            return [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        }
         id entity = self.suggestEntities[indexPath.row];
         return [self configureEntityCellForTableView:tableView indexPath:indexPath item:entity showArtistFollowPill:NO];
     }
 
     // 筛选结果态末尾分页行：当 hasMore == YES 时多渲染 1 行「点击加载更多」
-    if (indexPath.row >= (NSInteger)self.results.count) {
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.results.count) {
         UITableViewCell *loadMore = [tableView dequeueReusableCellWithIdentifier:@"MoreCell"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"MoreCell"];
         loadMore.backgroundColor = [UIColor clearColor];
         loadMore.textLabel.text = self.isLoadingPage ? @"正在加载更多..." : @"点击加载更多";
@@ -1311,6 +1329,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     [self.activeTextField resignFirstResponder];
 
     if (self.displayMode == SCSearchDisplayModeHistory) {
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.searchHistory.count) return;
         NSString *kw = self.searchHistory[indexPath.row];
         self.activeTextField.text = kw;
         self.clearTextButton.hidden = NO;
@@ -1320,12 +1339,14 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 
     if (self.displayMode == SCSearchDisplayModeSuggest) {
         if (indexPath.section == 0) {
+            if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.suggestWords.count) return;
             NSString *kw = self.suggestWords[indexPath.row];
             self.activeTextField.text = kw;
             self.clearTextButton.hidden = NO;
             [self executeFilteredSearchForKeyword:kw type:SCSearchTypeSong reset:YES saveHistory:YES];
             return;
         }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.suggestEntities.count) return;
         id entity = self.suggestEntities[indexPath.row];
         [[SCLibraryManager sharedManager] addSearchKeyword:self.activeKeyword];
         [self openDetailForEntity:entity];
@@ -1340,6 +1361,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         }
         return;
     }
+    if (indexPath.row < 0) return;
 
     id item = self.results[indexPath.row];
     if ([item isKindOfClass:[SCSongModel class]]) {
@@ -1363,8 +1385,17 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
 }
 
 /// 仅在搜索历史模式下允许左滑删除单条历史记录，并同步删除 WCDB 中对应用户的记录
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
+    return (self.displayMode == SCSearchDisplayModeHistory &&
+            indexPath.row >= 0 &&
+            indexPath.row < (NSInteger)self.searchHistory.count);
+}
+
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.displayMode == SCSearchDisplayModeHistory && editingStyle == UITableViewCellEditingStyleDelete) {
+    if (self.displayMode == SCSearchDisplayModeHistory &&
+        editingStyle == UITableViewCellEditingStyleDelete &&
+        indexPath.row >= 0 &&
+        indexPath.row < (NSInteger)self.searchHistory.count) {
         NSString *kw = self.searchHistory[indexPath.row];
         __weak typeof(self) weakSelf = self;
         [[SCLibraryManager sharedManager] deleteSearchKeyword:kw completion:^{ [weakSelf loadHistory]; }];
