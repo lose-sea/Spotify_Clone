@@ -108,9 +108,13 @@
 
 #pragma mark - Home Pagination (More Sections)
 
-+ (void)fetchHomeMoreSectionsForPage:(NSInteger)page
-                         filterIndex:(NSInteger)filterIndex
-                          completion:(void (^)(NSArray<SCHomeMoreSection *> * _Nullable, BOOL, NSError * _Nullable))completion {
++ (void)fetchHomeMoreSectionsForPage:(NSInteger)page    // 要加载的页码
+                         filterIndex:(NSInteger)filterIndex // 顶部筛选标签(全部,音乐)
+                        // 异步完成回调
+                        // 1. 本页成功拉回的分区列表, 每个 SCHomeSection 中包含 标题title, 卡片样式和具体数据数组
+                        // 2. 告知首页是否还有下一页, 为 NO 时停止下滑加载
+                        // 3. 当本页所有的请求全部失败之后传出错误
+                        completion:(void (^)(NSArray<SCHomeMoreSection *> * _Nullable, BOOL, NSError * _Nullable))completion {
     // 依据顶部 Chip 筛选条件限制最大页数与每页并发分区数（0=全部，1=音乐）
     NSInteger maxPage = 0;
     NSInteger slotCount = 0;
@@ -140,6 +144,7 @@
     }
     __block NSError *firstError = nil;
     // 使用 @synchronized 对共享变量加锁，防止未来网络回调队列变动导致的多线程写入竞争
+    // 保证同一时刻只有一个线程能进入大括号
     void (^recordError)(NSError *) = ^(NSError *error) {
         if (!error) return;
         @synchronized (group) {
