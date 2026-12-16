@@ -60,7 +60,9 @@
                                                        parameters:params
                                                           success:^(NSDictionary *res) {
         NSDictionary *result = [res[@"result"] isKindOfClass:[NSDictionary class]] ? res[@"result"] : @{};
+        // 拿到的模型数组
         NSArray *items = @[];
+        // 匹配关键词的全部总条数
         NSInteger totalCount = 0;
 
         // 按搜索类型映射不同的 JSON 字段键名及对应 Model 类
@@ -126,9 +128,11 @@
     }];
 }
 
+
 #pragma mark - Hot Search (/search/hot/detail)
 
 + (void)fetchHotSearchWordsWithCompletion:(void (^)(NSArray<NSString *> * _Nullable, NSError * _Nullable))completion {
+    
     [[SCNetworkManager sharedManager] GET:SCAPIPathSearchHotDetail parameters:nil success:^(NSDictionary *res) {
         NSArray *data = [res[@"data"] isKindOfClass:[NSArray class]] ? res[@"data"] : @[];
         NSMutableArray<NSString *> *words = [NSMutableArray array];
