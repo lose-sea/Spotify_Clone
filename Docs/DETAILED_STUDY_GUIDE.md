@@ -265,6 +265,7 @@
 > **阶段目标**：吃透腾讯开源的 `WCDB.objc` 如何在纯 OC 项目中通过 `.mm` 文件做隔离封装，实现 10 张表的多账号持久化。
 
 #### 25. `SpotifyClone/Database/SCDatabaseManager.h` & `.mm`
+
 - **做什么的**：全项目唯一的数据库访问中心（单例），管理 `Documents/SpotifyClone.wcdb.sqlite` 中的 10 张表。
 - **重点看什么**：
   - **为什么后缀是 `.mm`**：WCDB.objc 底层使用 C++ 语法（WINQ），把所有 `WCDB_PROPERTY` / `WCDB_IMPLEMENTATION` / `WCDB_PRIMARY` / `WCDB_INDEX` 宏全集中在 `.mm` 文件里，外部所有 `.m` 文件都能保持纯 Objective-C，避免编译污染。
