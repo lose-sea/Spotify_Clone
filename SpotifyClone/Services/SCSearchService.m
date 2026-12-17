@@ -131,6 +131,7 @@
 
 #pragma mark - Hot Search (/search/hot/detail)
 
+// 暂无调用
 + (void)fetchHotSearchWordsWithCompletion:(void (^)(NSArray<NSString *> * _Nullable, NSError * _Nullable))completion {
     
     [[SCNetworkManager sharedManager] GET:SCAPIPathSearchHotDetail parameters:nil success:^(NSDictionary *res) {
