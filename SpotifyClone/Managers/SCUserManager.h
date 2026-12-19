@@ -53,6 +53,8 @@ FOUNDATION_EXPORT NSString *const SCDemoUserId;
                  password:(NSString *)password
                completion:(void (^)(SCUserModel * _Nullable user, NSString * _Nullable errorMessage))completion;
 
+
+
 /// 注册邮箱账号并自动登录（取邮箱前缀作为默认昵称）
 - (void)registerWithEmail:(NSString *)email
                  password:(NSString *)password

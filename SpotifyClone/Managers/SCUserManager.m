@@ -14,7 +14,7 @@
 //     游客固定使用 userId = @"guest"（isGuest = YES），与正式账号（u_<name> / user_<uuid>）完全隔离；
 //     退出登录时不删除游客记录，也不向正式账号迁移游客数据，保证各身份数据边界清晰。
 //
-
+      
 #import "SCUserManager.h"
 #import "../Database/SCDatabaseManager.h"
 #import "../Utils/SCPasswordHasher.h"
@@ -92,6 +92,8 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
                     password:(NSString *)password
                        email:(nullable NSString *)email
                   completion:(void (^)(SCUserModel * _Nullable, NSString * _Nullable))completion {
+    
+    // stringByTrimmingCharactersInSet: 是 NSString 的实例方法，用于移除字符串首尾两端属于指定字符集（NSCharacterSet）的字符，并返回一个新的 NSString
     NSString *trimmedUser = [username stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
     NSString *trimmedEmail = [email stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
 
@@ -123,6 +125,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
         user.salt = [SCPasswordHasher generateRandomSalt];
         user.passwordHash = [SCPasswordHasher hashPassword:password withSalt:user.salt];
         user.isGuest = NO;
+        // 创建时间戳
         user.createdAt = [[NSDate date] timeIntervalSince1970];
 
         [[SCDatabaseManager sharedManager] saveUser:user completion:^(BOOL ok) {
@@ -271,9 +274,8 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
             [weakSelf activateUser:demo];
             if (completion) completion(demo, nil);
         }];
-    }];
+    }];   
 }
-
 /// 更新当前用户昵称并持久化到 WCDB
 - (void)updateNickname:(NSString *)nickname completion:(void (^)(BOOL))completion {
     if (!self.currentUser || nickname.length == 0) {
