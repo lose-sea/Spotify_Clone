@@ -274,7 +274,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
             [weakSelf activateUser:demo];
             if (completion) completion(demo, nil);
         }];
-    }];   
+    }]; 
 }
 /// 更新当前用户昵称并持久化到 WCDB
 - (void)updateNickname:(NSString *)nickname completion:(void (^)(BOOL))completion {
