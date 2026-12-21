@@ -14,6 +14,7 @@
 #import "SCFullPlayerViewController.h"
 #import "SCLyricViewController.h"
 #import "SCPlayQueueViewController.h"
+#import "SCCommentSheetViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCURLHelper.h"
 #import "../../Utils/SCToast.h"
@@ -209,8 +210,9 @@
     UIButton *nextBtn = [self buildControlButton:@"forward.end.fill" size:28.0 action:@selector(handleNext)];
     _repeatButton = [self buildControlButton:@"repeat" size:20.0 action:@selector(handleToggleRepeat)];
 
-    // 7. 次级工具栏（下载 / 分享 / 队列）
+    // 7. 次级工具栏（下载 / 评论 / 分享 / 队列）
     UIButton *downloadBtn = [self buildControlButton:@"arrow.down.circle" size:20.0 action:@selector(handleDownload)];
+    UIButton *commentBtn = [self buildControlButton:@"bubble.left.and.bubble.right" size:20.0 action:@selector(handleComment)];
     UIButton *shareBtn = [self buildControlButton:@"square.and.arrow.up" size:20.0 action:@selector(handleShare)];
     UIButton *queueBtn = [self buildControlButton:@"list.bullet" size:20.0 action:@selector(handleQueue)];
 
@@ -248,7 +250,7 @@
                       _titleLabel, _artistLabel, _badgeLabel, _likeButton,
                       _progressSlider, _elapsedLabel, _totalLabel,
                       _shuffleButton, prevBtn, _playPauseButton, nextBtn, _repeatButton,
-                      downloadBtn, shareBtn, queueBtn, lyricCard];
+                      downloadBtn, commentBtn, shareBtn, queueBtn, lyricCard];
     for (UIView *v in subs) [content addSubview:v];
 
     // Masonry 约束统一在初始化阶段创建一次，使用 safeAreaLayoutGuide 避让刘海屏与灵动岛。
@@ -349,6 +351,11 @@
     }];
     [shareBtn mas_makeConstraints:^(MASConstraintMaker *make) {
         make.right.equalTo(queueBtn.mas_left).offset(-12.0);
+        make.centerY.equalTo(downloadBtn);
+        make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
+    }];
+    [commentBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.right.equalTo(shareBtn.mas_left).offset(-12.0);
         make.centerY.equalTo(downloadBtn);
         make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
     }];
@@ -522,6 +529,23 @@
 - (void)handleDownload {
     SCSongModel *song = [SCMusicPlayerManager sharedManager].currentSong;
     if (song) [[SCDownloadManager sharedManager] downloadSong:song];
+}
+
+/// 打开当前歌曲评论底部抽屉。
+- (void)handleComment {
+    SCSongModel *song = [SCMusicPlayerManager sharedManager].currentSong;
+    if (song.songId.length == 0) {
+        [SCToast showMessage:@"当前没有正在播放的歌曲"];
+        return;
+    }
+    SCCommentSheetViewController *commentVC = [[SCCommentSheetViewController alloc] initWithSongId:song.songId commentCount:0];
+    if (@available(iOS 15.0, *)) {
+        UISheetPresentationController *sheet = commentVC.sheetPresentationController;
+        sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
+        sheet.prefersGrabberVisible = NO;
+        sheet.preferredCornerRadius = 16.0;
+    }
+    [self presentViewController:commentVC animated:YES completion:nil];
 }
 
 /// 调起系统原生分享面板（UIActivityViewController）分享当前歌曲文本。
