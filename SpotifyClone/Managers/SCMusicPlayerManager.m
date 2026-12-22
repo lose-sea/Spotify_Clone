@@ -58,6 +58,9 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 @property (nonatomic, assign, readwrite) BOOL isPlayingOfflineFile;
 /// 异步加载竞态防护令牌：每次切歌递增，过期请求回调比对不一致即丢弃
 @property (nonatomic, assign) NSUInteger loadToken;
+/// 同一首歌也可能连续跳转；只有最后一次 seek 可以恢复周期进度广播。
+@property (nonatomic, assign) NSUInteger seekToken;
+@property (nonatomic, assign) BOOL seeking;
 
 @end
 
@@ -139,23 +142,22 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     CMTime interval = CMTimeMakeWithSeconds(0.25, NSEC_PER_SEC);
     self.timeObserverToken = [self.player addPeriodicTimeObserverForInterval:interval
                                                                        queue:dispatch_get_main_queue()
-                                                                  usingBlock:^(CMTime time) {
-        // 先强引用 weakSelf，确保块执行期间对象不会在中途释放
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        NSTimeInterval current = CMTimeGetSeconds(time);
-        // kCMTimeIndefinite / kCMTimeInvalid 转秒后会得到 NaN 或 Inf，必须兜底清零避免进度条和 UI 异常
-        if (isnan(current) || isinf(current)) current = 0;
-
-        NSTimeInterval itemDuration = CMTimeGetSeconds(strongSelf.player.currentItem.duration);
-        if (isnan(itemDuration) || isinf(itemDuration) || itemDuration <= 0) {
-            // 音频流尚未解析出真实 duration 时，先用歌曲接口返回的 durationMs 占位
-            itemDuration = strongSelf.currentSong.durationMs / 1000.0;
-        }
-        strongSelf.currentTime = current;
-        strongSelf.duration = itemDuration;
-        [strongSelf postProgressNotification];
+                                                                  usingBlock:^(__unused CMTime time) {
+        // 排队的时间样本可能来自跳转前，执行时重新读取当前播放项的时钟。
+        [weakSelf syncPlaybackProgress];
     }];
+}
+
+/// 定时刷新和跳转完成共用同一个进度来源。无效采样保留上次位置，不让滑块闪回零点。
+- (void)syncPlaybackProgress {
+    AVPlayerItem *item = self.observedItem;
+    if (self.seeking || !item || item != self.player.currentItem) return;
+    NSTimeInterval current = CMTimeGetSeconds(item.currentTime);
+    if (!isfinite(current)) return;
+    NSTimeInterval duration = CMTimeGetSeconds(item.duration);
+    if (isfinite(duration) && duration > 0) self.duration = duration;
+    self.currentTime = MAX(0, current);
+    [self postProgressNotification];
 }
 
 #pragma mark - Public Playback API
@@ -219,18 +221,33 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     if (prev) [self loadAndPlaySong:prev];
 }
 
-/// 精确跳转到指定播放时间
+/// 松手后保留滑块预览位置，等 AVPlayer 完成跳转再让真实进度接管。
 - (void)seekToTime:(NSTimeInterval)seconds {
-    if (!self.player.currentItem) return;
-    // 将目标时间钳制在 [0, duration] 合法区间内
-    NSTimeInterval clamped = MAX(0, MIN(seconds, MAX(self.duration, 0)));
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self seekToTime:seconds]; });
+        return;
+    }
+    AVPlayerItem *item = self.observedItem;
+    if (!item || item != self.player.currentItem || item.status == AVPlayerItemStatusFailed ||
+        !isfinite(seconds) || self.duration <= 0) {
+        if (!self.seeking) [self postProgressNotification];
+        return;
+    }
+    NSTimeInterval clamped = MAX(0, MIN(seconds, self.duration));
     CMTime target = CMTimeMakeWithSeconds(clamped, NSEC_PER_SEC);
+    self.seeking = YES;
+    NSUInteger token = ++self.seekToken;
     __weak typeof(self) weakSelf = self;
-    // toleranceBefore/After 均传 kCMTimeZero 以实现逐帧级精确 Seek（默认会有关键帧容差导致歌词偏移）
     [self.player seekToTime:target toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
-        weakSelf.currentTime = clamped;
-        [weakSelf postProgressNotification];
-        [weakSelf updateLockScreen];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            // 新 seek 会中断上一个。旧回调既不能写进度，也不能提前解除新请求的保护。
+            if (!strongSelf || token != strongSelf.seekToken || item != strongSelf.observedItem) return;
+            strongSelf.seeking = NO;
+            // 即使最新跳转被系统中断，也只恢复实际播放位置，不写入未到达的目标秒数。
+            [strongSelf syncPlaybackProgress];
+            if (finished) [strongSelf updateLockScreen];
+        });
     }];
 }
 
@@ -245,6 +262,13 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 /// 核心切歌与加载流程：递增令牌 -> 清理旧 Item -> 重置状态与历史 -> 查离线缓存或在线取链
 - (void)loadAndPlaySong:(nullable SCSongModel *)song {
     if (!song) return;
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self loadAndPlaySong:song]; });
+        return;
+    }
+    // 切歌先作废旧跳转，避免旧曲未完成的 seek 挡住新曲进度。
+    self.seekToken++;
+    self.seeking = NO;
     // 每次切歌递增 loadToken，并由局部常量 myToken 捕获当前请求世代号，防止慢请求覆盖新歌
     self.loadToken += 1;
     NSUInteger myToken = self.loadToken;

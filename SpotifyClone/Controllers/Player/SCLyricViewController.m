@@ -39,8 +39,8 @@
 @property (nonatomic, assign) NSInteger activeLineIndex;
 /// 手动拖拽防抖标志：用户主动滑动歌词列表期间置 YES，松手延迟 3 秒后复原，避免自动滚动把用户拉回当前行。
 @property (nonatomic, assign) BOOL isUserDraggingLyrics;
-/// 底部进度条拖拽状态锁，防止拖动滑块期间被周期进度广播覆盖。
-@property (nonatomic, assign) BOOL isSliderDragging;
+/// 记录拖动开始时的歌曲；切歌后松手不向新曲提交旧进度。
+@property (nonatomic, strong, nullable) SCSongModel *dragSong;
 
 @end
 
@@ -61,6 +61,7 @@
     [self setupUI];
     [self bindNotifications];
     [self syncAll];
+    [self syncSlider];
 }
 
 /// 销毁前注销全部通知观察者，防止回调到已释放的控制器实例。
@@ -112,7 +113,9 @@
     _slider.maximumTrackTintColor = [[SCTheme textPrimaryColor] colorWithAlphaComponent:0.25];
     _slider.thumbTintColor = [SCTheme textPrimaryColor];
     [_slider addTarget:self action:@selector(handleSliderDown) forControlEvents:UIControlEventTouchDown];
-    [_slider addTarget:self action:@selector(handleSliderUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [_slider addTarget:self action:@selector(handleSliderChanged) forControlEvents:UIControlEventValueChanged];
+    [_slider addTarget:self action:@selector(handleSliderUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    [_slider addTarget:self action:@selector(handleSliderCancel) forControlEvents:UIControlEventTouchCancel];
 
     _elapsedLabel = [[UILabel alloc] init];
     _elapsedLabel.font = [SCTheme captionFont];
@@ -209,15 +212,18 @@
 
 /// 响应进度通知：非拖拽态同步进度条，更新已播/总时长文本并驱动歌词高亮行切换。
 - (void)handleProgress:(NSNotification *)note {
-    double current = [note.userInfo[@"currentTime"] doubleValue];
-    double duration = [note.userInfo[@"duration"] doubleValue];
-    if (!self.isSliderDragging && duration > 0) {
-        self.slider.maximumValue = (float)duration;
-        self.slider.value = (float)current;
-    }
-    self.elapsedLabel.text = [SCURLHelper formatSeconds:current];
-    self.totalLabel.text = [SCURLHelper formatSeconds:duration];
-    [self updateActiveLineForTime:current];
+    if (self.dragSong || self.slider.isTracking) return;
+    [self syncSlider];
+}
+
+- (void)syncSlider {
+    SCMusicPlayerManager *pm = SCMusicPlayerManager.sharedManager;
+    float maximum = (float)MAX(0, pm.duration);
+    if (self.slider.maximumValue != maximum) self.slider.maximumValue = maximum;
+    [self.slider setValue:pm.currentTime animated:NO];
+    self.elapsedLabel.text = [SCURLHelper formatSeconds:pm.currentTime];
+    self.totalLabel.text = [SCURLHelper formatSeconds:pm.duration];
+    [self updateActiveLineForTime:pm.currentTime];
 }
 
 /// 根据时间戳匹配 LRC 行索引：仅在行号真正改变时才 reloadData 避免高频重绘；若用户未手动拖拽则平滑滚动居中。
@@ -243,11 +249,22 @@
 /// 切换播放/暂停。
 - (void)handlePlayPause { [[SCMusicPlayerManager sharedManager] togglePlayPause]; }
 /// 按下进度条时加锁，避免进度通知覆盖滑块。
-- (void)handleSliderDown { self.isSliderDragging = YES; }
-/// 松手时解锁并调用 seekToTime: 跳转播放进度。
+- (void)handleSliderDown { self.dragSong = SCMusicPlayerManager.sharedManager.currentSong; }
+/// 拖动中只显示目标时间，松手后才实际跳转。
+- (void)handleSliderChanged { self.elapsedLabel.text = [SCURLHelper formatSeconds:self.slider.value]; }
 - (void)handleSliderUp {
-    self.isSliderDragging = NO;
-    [[SCMusicPlayerManager sharedManager] seekToTime:self.slider.value];
+    SCMusicPlayerManager *pm = SCMusicPlayerManager.sharedManager;
+    if (!self.dragSong || self.dragSong != pm.currentSong) {
+        [self handleSliderCancel];
+        return;
+    }
+    self.dragSong = nil;
+    [pm seekToTime:self.slider.value];
+}
+
+- (void)handleSliderCancel {
+    self.dragSong = nil;
+    [self syncSlider];
 }
 
 #pragma mark - UIScrollViewDelegate (用户手动翻看歌词时暂缓自动回弹)

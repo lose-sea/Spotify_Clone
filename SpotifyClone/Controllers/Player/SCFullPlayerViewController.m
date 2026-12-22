@@ -7,7 +7,7 @@
 //  1. 构建可纵向滚动的全屏播放器 UI（Masonry 一次性约束布局 + CAGradientLayer 全屏背景渐变）。
 //  2. 在封面图异步下载完成后，通过 SCTheme 提取封面主色并动态刷新背景渐变层与歌词预览卡片色调。
 //  3. 监听 SCMusicPlayerManager 与 SCLibraryManager 的广播通知，驱动播控按钮、收藏状态、试听/离线徽标与歌词预览同步。
-//  4. 通过 isDraggingSlider 状态锁隔离用户拖动 UISlider 与 AVPlayer 周期性进度回调，避免进度条抖动回弹。
+//  4. 拖动时由手指更新滑块，松手后的跳转时序由播放管理器处理。
 //  5. 提供队列弹窗（SCPlayQueueViewController）与全屏歌词页（SCLyricViewController）跳转入口。
 //
 
@@ -49,7 +49,7 @@
 @property (nonatomic, strong) UILabel *badgeLabel;
 /// 红心/对勾收藏按钮，点击切换“我喜欢的歌曲”状态。
 @property (nonatomic, strong) UIButton *likeButton;
-/// 播放进度滑块，配合 isDraggingSlider 实现精准拖拽 Seek。
+/// 播放进度滑块，仅在正常松手时提交跳转。
 @property (nonatomic, strong) UISlider *progressSlider;
 /// 左侧当前已播放时间标签（mm:ss）。
 @property (nonatomic, strong) UILabel *elapsedLabel;
@@ -63,8 +63,8 @@
 @property (nonatomic, strong) UIButton *repeatButton;
 /// 歌词预览卡片内的多行歌词摘要标签（最多展示当前行起连续 4 行）。
 @property (nonatomic, strong) UILabel *lyricPreviewLabel;
-/// 进度条拖拽状态锁：手指按下时置 YES，松手 Seek 后置 NO，防止拖动期间被周期进度通知覆盖 slider.value 造成跳动“打架”。
-@property (nonatomic, assign) BOOL isDraggingSlider;
+/// 记录触摸开始时的歌曲；松手前若已切歌，不能将旧滑块的位置提交给新歌。
+@property (nonatomic, strong, nullable) SCSongModel *dragSong;
 
 @end
 
@@ -84,6 +84,7 @@
     [self setupScrollablePlayerUI];
     [self bindNotifications];
     [self syncAll];
+    [self syncSlider];
 }
 
 /// CALayer（含 CAGradientLayer）不参与 Auto Layout，必须在 viewDidLayoutSubviews 中将容器最新 bounds 赋给图层 frame，以适配不同屏幕尺寸。
@@ -116,6 +117,8 @@
 - (void)setupScrollablePlayerUI {
     _scrollView = [[UIScrollView alloc] init];
     _scrollView.showsVerticalScrollIndicator = NO;
+    // 及时把触摸交给滑块，避免滚动容器等待判定手势时进度仍在前移。
+    _scrollView.delaysContentTouches = NO;
     [self.view addSubview:_scrollView];
     [_scrollView mas_makeConstraints:^(MASConstraintMaker *make) {
         make.edges.equalTo(self.view);
@@ -188,7 +191,8 @@
     _progressSlider.thumbTintColor = [SCTheme textPrimaryColor];
     [_progressSlider addTarget:self action:@selector(handleSliderDown) forControlEvents:UIControlEventTouchDown];
     [_progressSlider addTarget:self action:@selector(handleSliderChanged) forControlEvents:UIControlEventValueChanged];
-    [_progressSlider addTarget:self action:@selector(handleSliderUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [_progressSlider addTarget:self action:@selector(handleSliderUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    [_progressSlider addTarget:self action:@selector(handleSliderCancel) forControlEvents:UIControlEventTouchCancel];
 
     _elapsedLabel = [[UILabel alloc] init];
     _elapsedLabel.font = [SCTheme captionFont];
@@ -457,17 +461,19 @@
 
 /// 响应播放器周期性进度广播，刷新滑块位置、时间标签及歌词预览；拖拽期间跳过滑块与已播时间赋值，防止与手指滑动打架。
 - (void)handleProgress:(NSNotification *)note {
-    double current = [note.userInfo[@"currentTime"] doubleValue];
-    double duration = [note.userInfo[@"duration"] doubleValue];
-    if (!self.isDraggingSlider && duration > 0) {
-        self.progressSlider.maximumValue = (float)duration;
-        self.progressSlider.value = (float)current;
-    }
-    if (!self.isDraggingSlider) {
-        self.elapsedLabel.text = [SCURLHelper formatSeconds:current];
-    }
-    self.totalLabel.text = [SCURLHelper formatSeconds:duration];
-    [self updateLyricPreviewForTime:current];
+    if (self.dragSong || self.progressSlider.isTracking) return;
+    [self syncSlider];
+}
+
+/// 暂停时也需要在首次打开或手势取消后立即恢复进度，不依赖下一次周期通知。
+- (void)syncSlider {
+    SCMusicPlayerManager *pm = SCMusicPlayerManager.sharedManager;
+    float maximum = (float)MAX(0, pm.duration);
+    if (self.progressSlider.maximumValue != maximum) self.progressSlider.maximumValue = maximum;
+    [self.progressSlider setValue:pm.currentTime animated:NO];
+    self.elapsedLabel.text = [SCURLHelper formatSeconds:pm.currentTime];
+    self.totalLabel.text = [SCURLHelper formatSeconds:pm.duration];
+    [self updateLyricPreviewForTime:pm.currentTime];
 }
 
 /// 根据当前播放秒数计算 LRC 行索引，更新封面下方的单行实时歌词与卡片内的 4 行预览摘要。
@@ -577,13 +583,23 @@
 }
 
 /// 手指按下进度条滑块时开启拖拽锁，阻断后台定时进度对滑块位置的覆盖。
-- (void)handleSliderDown { self.isDraggingSlider = YES; }
+- (void)handleSliderDown { self.dragSong = SCMusicPlayerManager.sharedManager.currentSong; }
 /// 拖动滑块过程中仅预览目标时间文本，松手后再一次性 Seek 避免高频卡顿。
 - (void)handleSliderChanged { self.elapsedLabel.text = [SCURLHelper formatSeconds:self.progressSlider.value]; }
-/// 手指松开或取消拖拽时释放状态锁，并将最终选定时间提交给 AVPlayer 执行精确跳转。
+/// 正常松手只提交一次；取消手势或中途换歌只还原显示。
 - (void)handleSliderUp {
-    self.isDraggingSlider = NO;
-    [[SCMusicPlayerManager sharedManager] seekToTime:self.progressSlider.value];
+    SCMusicPlayerManager *pm = SCMusicPlayerManager.sharedManager;
+    if (!self.dragSong || self.dragSong != pm.currentSong) {
+        [self handleSliderCancel];
+        return;
+    }
+    self.dragSong = nil;
+    [pm seekToTime:self.progressSlider.value];
+}
+
+- (void)handleSliderCancel {
+    self.dragSong = nil;
+    [self syncSlider];
 }
 
 @end
