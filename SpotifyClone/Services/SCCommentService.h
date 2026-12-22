@@ -3,7 +3,7 @@
 //  SpotifyClone
 //
 //  评论业务服务：Controller 不直接访问网络，所有请求统一经过 SCNetworkManager。
-//  当前使用本地网易云 API `/comment/music`，主评论分页由 offset/limit 控制。
+//  远端只读：beReplied 是引用的上级，真正的楼层回复来自 /comment/floor。
 //
 
 #import <Foundation/Foundation.h>
@@ -11,17 +11,30 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface SCCommentService : NSObject
+/// 展示所需的扩展字段；仅根评论维护楼层游标和已展开数量。
+@interface SCThreadComment : SCCommentModel
+@property (nonatomic, copy) NSDictionary *ipLocation;
+@property (nonatomic) NSInteger replyCount;
+@property (nonatomic, copy) NSString *replyTo;
+@property (nonatomic) BOOL local;
+/// 本机发言的 Unix 秒数，区别于网易云楼层分页游标。
+@property (nonatomic) NSTimeInterval localCreatedAt;
+- (NSString *)displayTimeAtDate:(NSDate *)now;
+@property (nonatomic, copy) NSArray<SCThreadComment *> *replies;
+@property (nonatomic, copy) NSNumber *cursor;
+@property (nonatomic) NSInteger visibleCount;
+@property (nonatomic) BOOL hasMore, loading, failed;
+@end
 
-/// 获取歌曲主评论分页；接口返回的 beReplied 会一并映射为回复模型。
-/// @param songId 网易云歌曲 ID
-/// @param limit 主评论页大小
-/// @param offset 主评论偏移量
-/// @param completion 主线程回调评论页或错误
-+ (void)fetchCommentsForSongId:(NSString *)songId
-                         limit:(NSInteger)limit
-                        offset:(NSInteger)offset
-                    completion:(void (^)(SCCommentPage * _Nullable page, NSError * _Nullable error))completion;
+/// 每个抽屉持有自己的服务，绑定打开时的本地账号和歌曲。
+@interface SCCommentService : NSObject
+- (instancetype)initWithSongId:(NSString *)songId;
+- (void)fetchThreads:(void (^)(NSArray<SCThreadComment *> *comments, NSInteger total, NSError * _Nullable error))completion;
+- (void)expandThread:(SCThreadComment *)root completion:(void (^)(NSError * _Nullable error))completion;
+- (void)collapseThread:(SCThreadComment *)root;
+- (BOOL)isLiked:(SCThreadComment *)item;
+- (void)toggleLike:(SCThreadComment *)item;
+- (SCThreadComment *)saveText:(NSString *)text root:(nullable SCThreadComment *)root target:(nullable SCThreadComment *)target;
 
 @end
 
