@@ -43,13 +43,13 @@ NSString *const SCAPIPathRegisterAnonimous = @"/register/anonimous";
 
 /// 动态解析 Base URL：
 /// 当工程正确配置了 xcconfig 时，Info.plist 中的 $(SC_API_BASE_URL) 会在编译期被替换为实际地址；
-/// 若未配置 xcconfig，Info.plist 中会保留未展开的 "$(..." 字面量，此时判断 ![configured containsString:@"$("] 后自动回退至本机默认端口。
+/// 配置缺失、为空或未展开时使用默认 HTTPS 服务；请求失败不会自动切换服务器。
 + (NSString *)baseURLString {
     NSString *configured = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"SCAPIBaseURL"];
     if ([configured isKindOfClass:[NSString class]] && configured.length > 0 && ![configured containsString:@"$("]) {
         return configured;
     }
-    return @"http://localhost:3000";
+    return @"https://music.api.yezau.com";
 }
 
 @end

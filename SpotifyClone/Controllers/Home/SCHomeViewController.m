@@ -618,7 +618,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         [strongSelf.refreshControl endRefreshing];
 
         if (error || !payload) {
-            strongSelf.stateTitleLabel.text = error.localizedDescription ?: @"无法加载首页推荐，请确认本机网易云 API 已启动";
+            strongSelf.stateTitleLabel.text = error.localizedDescription ?: @"无法加载首页推荐，请稍后重试";
             strongSelf.retryButton.hidden = NO;
             strongSelf.stateOverlayView.hidden = NO;
             return;
@@ -873,7 +873,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 /// @note 通过 overrideUserInterfaceStyle = UIUserInterfaceStyleDark 强制系统 Alert 采用深色毛玻璃材质，匹配 Spotify 暗色主题
 - (void)presentFrostedUnsupportedAlertForChannel:(NSString *)channelName {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"「%@」暂未支持", channelName]
-                                                                   message:@"当前本地网易云 API 仅提供音乐曲库内容，欢迎继续畅听推荐音乐。"
+                                                                   message:@"当前版本仅支持音乐，欢迎继续畅听推荐歌曲。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];

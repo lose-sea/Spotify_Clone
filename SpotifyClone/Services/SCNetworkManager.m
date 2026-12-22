@@ -51,7 +51,7 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
         _sessionManager.requestSerializer = [AFHTTPRequestSerializer serializer];
         
         
-        // 本地 Node 服务偶发慢查询，12 秒超时可在“等待响应”和“及时提示异常”间取得平衡 (系统默认是 60 秒)
+        // 为音乐接口留出响应时间，同时避免弱网下长时间等待。
         _sessionManager.requestSerializer.timeoutInterval = 12.0;
         
         // 将 JSON 字节流反序列化为 OC 的 NSDictionary / NSArray
@@ -120,7 +120,7 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
         NSInteger code = codeNum ? codeNum.integerValue : 200;
 
         // 2. 301 匿名游客兜底机制：
-        // 遇到需要登录（301）时，自动调用本地 API 匿名游客接口兜底并重试一次；
+        // 遇到需要登录（301）时，调用当前音乐服务的匿名游客接口并重试一次；
         // 需同时满足 allowAnonRetry == YES 且当前请求不是匿名接口本身，彻底杜绝死循环。
         if (code == 301 && allowAnonRetry && ![path isEqualToString:SCAPIPathRegisterAnonimous]) {
             // 获取网易云 API 的匿名游客接口
@@ -165,9 +165,29 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
         }
 
         // 将底层网络错误转换为用户可理解的中文提示，同时通过 NSUnderlyingErrorKey 保留原始错误供排查
-        NSString *friendly = @"网络连接失败，请确认本机网易云 API（localhost:3000）已启动";
-        if (error.code == NSURLErrorTimedOut) {
-            friendly = @"请求超时，请检查本地网络或 API 服务状态";
+        NSHTTPURLResponse *response = [task.response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)task.response : nil;
+        NSString *friendly = @"音乐请求失败，请稍后重试";
+        if (response.statusCode == 429) {
+            friendly = @"请求过于频繁，请稍后重试";
+        } else if (response.statusCode >= 500) {
+            friendly = @"音乐服务暂时不可用，请稍后重试";
+        } else if ([error.domain isEqualToString:NSURLErrorDomain]) {
+            switch (error.code) {
+                case NSURLErrorNotConnectedToInternet:
+                case NSURLErrorNetworkConnectionLost:
+                    friendly = @"网络连接已断开，请检查网络连接";
+                    break;
+                case NSURLErrorTimedOut:
+                    friendly = @"请求超时，请稍后重试";
+                    break;
+                case NSURLErrorCannotFindHost:
+                case NSURLErrorDNSLookupFailed:
+                case NSURLErrorCannotConnectToHost:
+                    friendly = @"无法连接音乐服务，请稍后重试";
+                    break;
+                default:
+                    break;
+            }
         }
         NSError *wrapped = [NSError errorWithDomain:SCNetworkErrorDomain
                                                code:error.code
@@ -177,7 +197,7 @@ NSErrorDomain const SCNetworkErrorDomain = @"com.spotifyclone.network";
 }
 
 /// 调用 /register/anonimous 获取匿名游客 Cookie 并缓存在内存中
-/// @note 携带毫秒级 timestamp 参数防止本地服务端/HTTP 缓存命中旧响应
+/// @note 携带毫秒级 timestamp 参数防止服务端/HTTP 缓存命中旧响应
 - (void)fetchAnonymousCookieWithCompletion:(void (^)(BOOL ok))completion {
     __weak typeof(self) weakSelf = self;
     [self.sessionManager GET:SCAPIPathRegisterAnonimous
