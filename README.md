@@ -1,6 +1,6 @@
 # SpotifyClone（Objective-C iOS 音乐播放器）
 
-基于 **Objective-C + UIKit（纯代码 Masonry）+ AVPlayer + WCDB.objc + AFNetworking** 构建的高还原度 **Spotify iOS 原生深色风格** 音乐播放器。项目接入本机部署的 `NeteaseCloudMusicApi` 提供真实曲库、搜索、歌单/专辑/艺人详情、实时歌词与离线下载播放能力；全项目 **101 个 `.h/.m/.mm` 源码文件（51 组核心源码）** 均内置详细中文工程注释，并配套从零搭建与逐文件深度学习文档。
+基于 **Objective-C + UIKit（纯代码 Masonry）+ AVPlayer + WCDB.objc + AFNetworking** 构建的高还原度 **Spotify iOS 原生深色风格** 音乐播放器。默认通过第三方 HTTPS 音乐服务访问曲库，支持搜索、歌单/专辑/艺人详情、歌词、评论浏览与离线播放。初次阅读请从[学习路线图](Docs/学习路线图.md)或[配套文档导航](#配套文档导航)开始。
 
 > **免责声明**：本项目所对接的网易云音乐接口为第三方非官方社区开源服务，仓库内参考截图与 UI 复刻仅用于个人学习与技术研究，严禁用于任何商业用途。
 
@@ -21,8 +21,9 @@
 - **真实搜索系统**
   - 三态切换状态机：未激活浏览分类网格 ↔ 激活态 WCDB 搜索历史（单条左滑删除 / 一键清空）与实时联想 ↔ 搜索结果分页列表（歌曲 / 专辑 / 艺人 / 歌单 4 分类）。
   - 320ms 输入防抖 + 自动取消上一未完成请求（`NSURLSessionDataTask cancel`），断网或异常时展示真实错误态与重试按钮。
-- **音乐库、5 Tab 与创建浮层**
-  - 底部 5 入口（**主页 / 搜索 / 音乐库 / Premium / 创建(+)**），点击「创建」拦截 Tab 切换并在原地弹出 Spotify 风格圆角新建歌单浮层。
+- **音乐库与四栏导航**
+  - 底部为**主页 / 搜索 / 音乐库 / 社交**。从音乐库右上角创建歌单。社交页可分享公开歌曲链接；好友、私聊和一起听尚未接入后端。
+  - 播放器可读取热门评论和楼层回复；自己写的评论、回复和点赞状态只保存在本机。
   - 音乐库支持「我喜欢的歌曲」置顶、自建歌单增删改与曲目管理、收藏歌单/专辑、关注艺人及离线已下载筛选。
 - **AVPlayer 音频引擎、歌词与离线下载**
   - 全局单例 `SCMusicPlayerManager` + 常驻悬浮 `SCMiniPlayerView` + 可滚动 `SCFullPlayerViewController`（封面主色渐变背景、内嵌「歌词预览」卡）+ 全屏滚动 `SCLyricViewController`（LRC 解析、二分高亮同步、防手动拖动回弹、点击任意行跳播）+ `SCPlayQueueViewController`。
@@ -59,24 +60,25 @@ Spotify_Clone/
 ├── SpotifyClone.xcodeproj / SpotifyClone.xcworkspace
 ├── Podfile / Podfile.lock
 ├── Config/
-│   └── Config.example.xcconfig          # 接口地址模板（本地复制为 Secrets.xcconfig，已 gitignore）
+│   └── Config.example.xcconfig          # 默认远程地址（可选 Secrets.xcconfig 覆盖）
 ├── SpotifyClone/
 │   ├── main.m / AppDelegate.* / SceneDelegate.* / Info.plist
 │   ├── App/                             # SCAppCoordinator（顶层窗口与登录/主界面路由）
 │   ├── Controllers/
 │   │   ├── Login/                       # SCLoginWelcomeViewController, SCEmailAuthViewController
-│   │   ├── Main/                        # SCMainTabBarController, SCPremiumPlaceholderViewController
+│   │   ├── Main/                        # SCMainTabBarController（四栏导航）
+│   │   ├── Social/                      # SCSocialViewController
 │   │   ├── Drawer/                      # SCDrawerContainerViewController, SCSideDrawerViewController
 │   │   ├── Home/                        # SCHomeViewController
 │   │   ├── Search/                      # SCSearchViewController
 │   │   ├── Library/                     # SCLibraryViewController
 │   │   ├── Detail/                      # SCPlaylistDetailVC, SCAlbumDetailVC, SCArtistDetailVC
-│   │   ├── Player/                      # SCFullPlayerVC, SCLyricVC, SCPlayQueueVC
+│   │   ├── Player/                      # 完整播放器、歌词、队列与评论抽屉
 │   │   ├── Download/                    # SCDownloadViewController
 │   │   └── Settings/                    # SCSecondaryPages（最近播放 / 设置与隐私 / 个人资料）
 │   ├── Views/                           # Common（MediaCard / SongCell / CreateSheet）, Home, Player（MiniPlayer）
 │   ├── Models/                          # User, Song, Album, Artist, Playlist, Lyric, LyricParser, Download, UserRecordModels
-│   ├── Services/                        # SCAPIConstants, SCNetworkManager, SCMusicService, SCSearchService
+│   ├── Services/                        # SCAPIConstants, SCNetworkManager, SCMusicService, SCSearchService, SCCommentService
 │   ├── Managers/                        # User, Library, MusicPlayer, PlayerQueue, AudioSession, RemoteCommand, Download
 │   ├── Database/                        # SCDatabaseManager.h / .mm（WCDB 10 张表封装）
 │   ├── Utils/                           # SCTheme, SCURLHelper, SCToast, SCPasswordHasher
@@ -130,26 +132,11 @@ Controllers / Views  ──▶  Managers（会话/音乐库/播放/下载状态�
 
 ## 环境要求与运行步骤
 
-- **环境要求**：Xcode 16+（已在 Xcode 27.1 实测通过）、iOS 15.0+、CocoaPods 1.17+、Node.js 12+（已在 Node v24 实测）。
+- **环境要求**：Xcode（已在 27.1 实测）、iOS 15.0+、CocoaPods 1.17+。
+- **默认运行**：模拟器和真机直接访问 https://music.api.yezau.com，无需启动本机 Node 或创建个人配置。请勿向第三方提交真实账号密码或登录 Cookie。
+- **可选本机调试**：在个人配置中覆盖 `SC_API_BASE_URL` 并重新编译，参见[工程搭建与环境配置](Docs/SETUP_AND_ESSENTIALS_GUIDE.md)第四节。网络失败不会自动切回本机。
 
-### 1. 启动本地网易云 API（独立终端）
-
-```bash
-cd "/Users/lose_sea/Documents/github/音乐API/NeteaseCloudMusicApi"
-node app.js
-# 看到 server running @ http://localhost:3000 即启动成功
-```
-
-### 2. 配置 API 地址（模拟器 vs 真机）
-
-```bash
-cp Config/Config.example.xcconfig Config/Secrets.xcconfig
-```
-
-- **iOS 模拟器**：默认 `SC_API_BASE_URL = http:/$()/localhost:3000` 即可。
-- **真机调试**（同一 Wi-Fi）：在 Mac 终端运行 `ipconfig getifaddr en0` 获取局域网 IP，将 `Config/Secrets.xcconfig` 修改为 `SC_API_BASE_URL = http:/$()/192.168.x.x:3000`（`SCAPIConstants` 会在编译期通过 `Info.plist` 读取该地址）。
-
-### 3. 安装依赖并运行
+### 安装依赖并运行
 
 ```bash
 pod install
@@ -164,16 +151,16 @@ open SpotifyClone.xcworkspace   # 务必打开 .xcworkspace 而非 .xcodeproj
 
 | 文档 | 定位与阅读建议 |
 | --- | --- |
-| [Docs/SETUP_AND_ESSENTIALS_GUIDE.md](Docs/SETUP_AND_ESSENTIALS_GUIDE.md) | **工程搭建前置必读**：从零建纯代码项目 5 步配置、`Podfile`/`xcconfig` 与起手架构原理解析 |
-| [Docs/DETAILED_STUDY_GUIDE.md](Docs/DETAILED_STUDY_GUIDE.md) | **逐文件深度学习手册（01 ~ 54 站）**：按科学顺序拆解全项目 54 组文件、重点方法与 5 条断点追踪路线 |
-| [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) | 工程四层架构、导航流转、核心调用链与多账号/游客隔离设计 |
-| [Docs/API_DOCUMENTATION.md](Docs/API_DOCUMENTATION.md) | 本地 `NeteaseCloudMusicApi` v4.8.9 24 个实测接口字段与避坑结论 |
-| [Docs/DATABASE_DESIGN.md](Docs/DATABASE_DESIGN.md) | WCDB 10 张表字段、复合主键/索引设计与迁移说明 |
-| [Docs/FILE_GUIDE.md](Docs/FILE_GUIDE.md) | 核心 `.h/.m` 职责与接口速查 |
-| [Docs/LEARNING_ROADMAP.md](Docs/LEARNING_ROADMAP.md) | 第 0 ~ 11 阶段宏观学习路线总表与高频易错点 |
-| [Docs/DEVELOPMENT_LOG.md](Docs/DEVELOPMENT_LOG.md) | 分阶段开发日志与实测排坑记录 |
-| [Docs/PROGRESS.md](Docs/PROGRESS.md) | 当前阶段进度总览 |
-| [Docs/question.md](Docs/question.md) | 学习过程中高频技术问题与原理笔记 |
+| [学习路线图](Docs/学习路线图.md) | 第一次阅读：跟着一首歌做五个实验，再按阶段复习 |
+| [工程搭建与环境配置](Docs/SETUP_AND_ESSENTIALS_GUIDE.md) | 启动工程、切换远程和本机环境 |
+| [项目架构与导航](Docs/项目架构与导航.md) | 理解四栏导航、业务分层、本机存储和跨设备通信的区别 |
+| [源码文件速查](Docs/源码文件速查.md) | 按问题找到要读的类、方法和断点 |
+| [逐文件深度学习指南](Docs/DETAILED_STUDY_GUIDE.md) | 01～59 站，覆盖 111 个源码文件，含 5 条断点追踪路线 |
+| [音乐接口实测与字段](Docs/API_DOCUMENTATION.md) | 远程接口样例、评论分页、本机历史对照 |
+| [数据库设计](Docs/数据库设计.md) | WCDB 10 张表、主键和索引；用双账号收藏实验理解数据隔离 |
+| [学习问答与原理解析](Docs/学习问答与原理解析.md) | 从启动与内存管理到网络请求、评论分页和跨设备通信 |
+| [项目进度](Docs/PROGRESS.md) | 已完成功能与待验收事项 |
+| [开发日志](Docs/开发日志.md) | 按日期复盘功能变更、排错过程和验证范围 |
 
 ---
 
@@ -184,7 +171,7 @@ open SpotifyClone.xcworkspace   # 务必打开 .xcworkspace 而非 .xcodeproj
 1. **只打开了 `.xcodeproj` 导致找不到 `<Masonry/Masonry.h>` 等 Pod 头文件**
    集成 CocoaPods 后必须打开 `SpotifyClone.xcworkspace` 进行编译。
 2. **在 `.xcconfig` 中写 `http://localhost:3000` 地址被截断**
-   `.xcconfig` 语法会将 `//` 识别为行注释，必须写成 `http:/$()/localhost:3000`；`SCAPIConstants` 也内置了未展开 `$(...)` 时的本地默认回退。
+   `.xcconfig` 语法会将 `//` 识别为行注释，必须写成 `http:/$()/localhost:3000`；配置缺失、为空或占位符未展开时，`SCAPIConstants` 使用默认远程地址。
 3. **新版 Xcode 下 `pod install` 或 Pods 脚本报错**
    工程已设置 `objectVersion = 77`（兼容 CocoaPods 1.17）、关闭 `ENABLE_USER_SCRIPT_SANDBOXING = NO`，并通过 `Podfile` 的 `post_install` 自动移除 `AFNetworking` 中的私有头 `<netinet6/in6.h>`，重新执行 `pod install` 依然有效。
 4. **部分搜索到的歌曲点击后提示「试听版」或「暂无播放权限」**
@@ -192,6 +179,6 @@ open SpotifyClone.xcworkspace   # 务必打开 .xcworkspace 而非 .xcodeproj
 
 ### 后续可扩展方向
 
-- 接入网易云真实二维码 / 手机号登录态，解锁完整 VIP 曲库与个人云端歌单同步。
+- 通过独立业务后端实现账号与歌单同步；音乐播放仍受各自权限与版权限制。
 - 为播放器增加频谱动效、睡眠定时自动停止与均衡器音效调节。
 - 补充单元测试与 UI 自动化测试（针对 `SCLyricParser`、`SCPlayerQueueManager`、`SCPasswordHasher` 等核心纯逻辑类）。

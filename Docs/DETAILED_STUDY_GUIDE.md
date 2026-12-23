@@ -1,8 +1,10 @@
 # SpotifyClone 逐文件深度学习路径指南
 
-> 本文档面向已具备 Objective-C 基础语法（类、属性、协议/代理、Block）的学习者，按照**“先配置骨架 → 再基础设施与数据模型 → 再网络与数据库 → 再业务与音频引擎 → 再通用组件 → 最后由简到繁啃页面控制器”**的科学顺序，把全项目 **55 组核心文件**（3 组工程配置 + 52 组源码，共 **103 个 `.h/.m/.mm` 文件**）逐一拆解，精确到**每个文件做什么、先看哪些核心方法、涉及哪些 iOS/OC 知识点**。当前仓库全部源码均已补充详尽的中文工程注释，读代码时可结合注释对照理解。
+> 本文档面向已具备 Objective-C 基础语法（类、属性、协议/代理、Block）的学习者，按照**“先配置骨架 → 再基础设施与数据模型 → 再网络与数据库 → 再业务与音频引擎 → 再通用组件 → 最后由简到繁啃页面控制器”**的科学顺序，把全项目 **59 组核心文件**（3 组工程配置 + 56 组源码，共 **111 个 `.h/.m/.mm` 文件**）逐一拆解，精确到**每个文件做什么、先看哪些核心方法、涉及哪些 iOS/OC 知识点**。当前仓库全部源码均已补充详尽的中文工程注释，读代码时可结合注释对照理解。
 >
-> 注：如还没搞懂纯代码 Xcode 工程是怎么从零搭起来的，建议先读前置文档 `Docs/SETUP_AND_ESSENTIALS_GUIDE.md`；学习过程遇到高频原理疑问可参考 `Docs/question.md`；宏观阶段总表见 `Docs/LEARNING_ROADMAP.md`。本文档专门作为**源码阅读顺序手册**，可直接按编号从 `01` 一路打卡到 `55`。
+> 注：如还没搞懂纯代码 Xcode 工程是怎么从零搭起来的，建议先读前置文档 `Docs/SETUP_AND_ESSENTIALS_GUIDE.md`；学习过程遇到高频原理疑问可参考 `Docs/question.md`；宏观阶段总表见 `Docs/LEARNING_ROADMAP.md`。本文档专门作为**源码阅读顺序手册**，可直接按编号从 `01` 一路打卡到 `59`。
+
+> **只想弄懂这次切换？** 先读 [运行指南](SETUP_AND_ESSENTIALS_GUIDE.md)第四节，再按 02 → 03 → 21 → 22 → 24 → 23 → 31 追一次“搜索 → 点歌”。对照 [API 实测](API_DOCUMENTATION.md)区分 JSON、音频和本机记录。第 56～59 站讲评论与社交，原有编号不变。
 
 ---
 
@@ -65,12 +67,12 @@
 
 ---
 
-## 二、逐文件详细学习路径（第 01 ~ 55 站）
+## 二、逐文件详细学习路径（第 01 ~ 59 站）
 
 ---
 
 ### 第 1 阶段：工程配置与运行机制（01 ~ 03）
-> **阶段目标**：搞懂第三方库是怎么引入的、为什么必须打开 `.xcworkspace`、本机 API 地址怎么注入到代码里，以及为什么支持后台播放音频。
+> **阶段目标**：搞懂第三方库是怎么引入的、为什么必须打开 `.xcworkspace`、远程音乐地址如何从构建配置传到运行中的 App，以及为什么支持后台播放音频。
 
 #### 01. `Podfile`
 
@@ -82,8 +84,8 @@
 
 #### 02. `Config/Config.example.xcconfig`
 
-- **做什么的**：API 根地址（`SC_API_BASE_URL`）的环境配置模板，防止真实内网 IP 或密钥直接硬编码进源码或泄露到 Git。
-- **重点看什么**：`SC_API_BASE_URL = http:/$()/localhost:3000` 这种奇特写法的原因。
+- **做什么的**：提供 API 根地址（`SC_API_BASE_URL`）的默认值，避免在每个 Service 中重复写域名。配置会进入构建产物，不能用来保密。
+- **重点看什么**：`SC_API_BASE_URL = https:/$()/music.api.yezau.com` 是默认值。`Config/Secrets.xcconfig` 是可选的个人覆盖；本机 Node 仅用于手动切换对照。
 - **涉及知识点**：Xcode Build Settings 与 `.xcconfig` 语法（`//` 会被当成注释截断，必须用空变量 `$()` 隔开）、模拟器 `localhost` 与真机局域网 IP 的区别。
 
 #### 03. `SpotifyClone/Info.plist`
@@ -121,7 +123,7 @@
 
 #### 07. `SpotifyClone/App/SCAppCoordinator.h` & `.m`
 
-- **做什么的**：全应用的**顶层路由协调器（Coordinator 模式）**，统一掌管“启动占位 → 登录流 ↔ 主界面（侧边抽屉 + 5 Tab 栏）”的根视图切换与退出登录。
+- **做什么的**：全应用的**顶层路由协调器（Coordinator 模式）**，统一掌管“启动占位 → 登录流 ↔ 主界面（侧边抽屉 + 四栏导航）”的根视图切换与退出登录。
 - **重点看什么**：
   - `initWithWindow:` 指定初始化器（`NS_DESIGNATED_INITIALIZER`）与禁用默认 `init`/`new`（`NS_UNAVAILABLE`）。
   - `start`：初始化数据库 → 先放深色占位页防白屏闪烁 → 异步恢复 WCDB 会话 → 决定进主界面还是登录页。
@@ -231,7 +233,7 @@
 #### 21. `SpotifyClone/Services/SCAPIConstants.h` & `.m`
 
 - **做什么的**：集中声明 20+ 个网易云接口路径常量，并从 `Info.plist` 动态读取 `SCAPIBaseURL`。
-- **重点看什么**：`+baseURLString` 读取 `[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SCAPIBaseURL"]`，同时通过 `![configured containsString:@"$("]` 防御未展开 `.xcconfig` 占位符的安全兜底逻辑（回退到 `http://localhost:3000`）。
+- **重点看什么**：`+baseURLString` 从 `NSBundle` 读取 `SCAPIBaseURL`。值缺失、为空或仍含未展开的占位符（如 `$(SC_API_BASE_URL)`）时，使用 https://music.api.yezau.com。这里不检测网络是否可达，超时不会切到本机。
 - **涉及知识点**：`NSBundle` 读取 Info.plist、`.xcconfig` 占位符防御、常量集中管理。
 
 #### 22. `SpotifyClone/Services/SCNetworkManager.h` & `.m`
@@ -240,23 +242,24 @@
 - **重点看什么**：
   - `AFHTTPSessionManager` 初始化与序列化器配置（代码内已附带详细中文注释：`baseURL`、`AFHTTPRequestSerializer` 12 秒超时、`AFJSONResponseSerializer` 扩充 `text/plain` / `text/html` 白名单防解析报错）。
   - `executeGET:parameters:allowAnonRetry:success:failure:`：遇到业务码 `301`（需要登录）时，自动调用 `/register/anonimous` 拿匿名游客 Cookie 并以 `allowAnonRetry = NO` 单次重试，防止无限递归。
-  - 对 `NSURLErrorCancelled` 的特殊透传（让搜索防抖取消旧请求时不弹报错 Toast）。
+  - 区分三层错误：`NSURLErrorDomain` 描述断网、超时等传输问题；`task.response` 提供 HTTP 429、5xx 等状态；JSON 的 `code` 属于业务层。业务 301 并非 HTTP 301 跳转。
+  - `NSURLErrorCancelled` 原样交回搜索服务，后者静默忽略；其他网络失败保留 `NSUnderlyingErrorKey`，方便追查原始原因。
 - **涉及知识点**：AFNetworking 封装、HTTP Cookie 机制、拦截器与自动重试（防死循环的 `allowAnonRetry` 标志）、自定义 `NSErrorDomain`、主线程回调保证。
 
 #### 23. `SpotifyClone/Services/SCMusicService.h` & `.m`
 
 - **做什么的**：首页推荐、实时播放链、歌单/专辑/艺人详情、LRC 歌词、分类歌单的业务接口层。
 - **重点看什么**：
-  - `+fetchHomeFeedWithCompletion:`：使用 **`dispatch_group_t`** 并发同时拉取 6 个首页接口，等全部返回后合并成 `SCHomeFeedPayload` 一次性回调！
+  - `+fetchHomeFeedWithCompletion:`：使用 **`dispatch_group_t`** 并发拉取推荐歌单、新歌、热门艺人、新碟和榜单 5 个接口，合并为 `SCHomeFeedPayload`。一个接口可拆出多个 UI 分区。
   - `+fetchPlayableURLForSongId:completion:`：解析 `/song/url/v1` 返回的 `freeTrialInfo` 判断是否为 VIP 30 秒试听，并自动升级 HTTPS。
-  - `+fetchPlaylistDetailWithId:`：规避未登录 `/playlist/detail` 只返回 10 首歌的限制，联动 `/playlist/track/all` 拿全量曲目。
+  - `+fetchPlaylistDetailWithId:completion:`：并发请求 `/playlist/detail` 的头信息和 `/playlist/track/all` 的首批曲目（`limit=50, offset=0`）。首批并不保证包含整张歌单。
   - `+fetchLyricForSongId:`：拿到 LRC 原文后在**后台并发队列**调用 `SCLyricParser` 解析，再切回主线程。
 - **涉及知识点**：GCD `dispatch_group_enter` / `dispatch_group_leave` / `dispatch_group_notify` 并发聚合、JSON → `YYModel` 批量转换、后台解析不卡 UI。
 
 #### 24. `SpotifyClone/Services/SCSearchService.h` & `.m`
 
 - **做什么的**：搜索业务服务（支持歌曲/专辑/艺人/歌单 4 分类分页、联想建议、热搜词）。
-- **重点看什么**：内部持有当前正在飞行的 `NSURLSessionDataTask *currentTask`，发起新搜索前先调用 `[self cancelCurrentSearch]` 取消旧请求，彻底解决“先发的慢请求后返回，覆盖了新关键词结果”的经典竞态 Bug。
+- **重点看什么**：`activeSearchTask` 和 `activeSuggestTask` 分开管理主搜索与联想。取消旧任务能减少无用请求，但已经排队的回调仍可能执行，所以第 55 站还要比较 `searchToken`。
 - **涉及知识点**：网络请求竞态条件（Race Condition）治理、`NSURLSessionDataTask cancel`、分页参数 `limit`/`offset` 与 `hasMore` 判断。
 
 ---
@@ -358,8 +361,8 @@
 - **涉及知识点**：`UITableViewCell` 封装、`UIAlertController`（ActionSheet 与带输入框的 Alert）、跨页面 UI 逻辑抽离复用。
 
 #### 36. `SpotifyClone/Views/Common/SCCreateSheetView.h` & `.m`
-- **做什么的**：点击底部第 5 个「创建(+)」Tab 时在 TabBar 上方弹出的 Spotify 风格深灰圆角浮层。
-- **重点看什么**：半透明背景遮罩点击关闭、从底部弹起的弹性动画（Spring Animation）以及 `showInView:aboveBottomOffset:` 定位方式。
+- **做什么的**：原五栏版本的创建浮层。当前四栏版本不再从 TabBar 调用它，创建歌单请看音乐库右上角。
+- **重点看什么**：半透明背景遮罩点击关闭、从底部弹起的弹性动画（Spring Animation）以及 `showInView:aboveAnchorView:` 定位方式。
 - **涉及知识点**：自定义底部浮层（Bottom Sheet）、手势穿透与遮罩拦截、UIView 弹簧动画。
 
 #### 37. `SpotifyClone/Views/Player/SCMiniPlayerView.h` & `.m`
@@ -371,7 +374,7 @@
 
 ---
 
-### 第 9 阶段：页面控制器层 Controllers（38 ~ 55，按由浅入深排序）
+### 第 9 阶段：页面控制器与导航（38 ~ 55，按由浅入深排序）
 > **阶段目标**：把前面所有模块串联成完整的 App。先看容器与简单页面，再看播放器与详情页，最后攻克三大最复杂的主页面。
 
 #### 9A. 容器与导航骨架（38 ~ 42）
@@ -392,13 +395,13 @@
 - **涉及知识点**：枚举驱动路由（`SCDrawerMenuAction`）、固定底栏 + 滚动区上下防遮挡约束、`UIScrollViewContentInsetAdjustmentNever`、UI 与路由解耦。
 
 #### 40. `SpotifyClone/Controllers/Main/SCMainTabBarController.h` & `.m`
-- **做什么的**：5 Tab 主容器（主页 / 搜索 / 音乐库 / Premium / 创建(+)），同时全局挂载悬浮的 `SCMiniPlayerView`。
+- **做什么的**：四栏主容器（主页 / 搜索 / 音乐库 / 社交），同时全局挂载悬浮的 `SCMiniPlayerView`。
 - **重点看什么**：
-  - `<UITabBarControllerDelegate>` 的 `tabBarController:shouldSelectViewController:`：**拦截第 5 个「创建(+)」Tab 返回 `NO`**，不切换页面而是原地弹出 `SCCreateSheetView`！
-  - `wrapNav:title:icon:selectedIcon:`：使用 `SCNavigationController` 包装 5 个 Tab 子控制器，隐藏系统原生导航栏的同时保留二级页面边缘侧滑返回能力。
+  - `setupChildTabs`：从 `viewControllers` 的排列顺序确认当前四个入口。第 36、42 站是保留的旧组件，社交页见第 59 站。
+  - `wrapNav:title:icon:selectedIcon:`：使用 `SCNavigationController` 包装 4 个 Tab 子控制器，隐藏系统原生导航栏的同时保留二级页面边缘侧滑返回能力。
   - `SCMiniPlayerView` 挂载在 `self.view` 上方，所以切 Tab 不会打断播放；点击展开模态弹出 `SCFullPlayerViewController`。
   - `pushViewControllerInActiveTab:`：让抽屉菜单可以从当前激活的任意 Tab 导航栈平滑 Push 二级页。
-- **涉及知识点**：`UITabBarController` 定制与拦截、`UITabBarAppearance` 深色毛玻璃外观（iOS 15+）、全局悬浮视图管理。
+- **涉及知识点**：`UITabBarController` 子控制器装配、`UITabBarAppearance` 深色外观（iOS 15+）、全局悬浮视图管理。
 
 #### 41. `SpotifyClone/App/SCNavigationController.h` & `.m`（★ 侧滑返回重点）
 - **做什么的**：主 Tab 统一使用的自定义导航控制器基类，解决隐藏原生 `UINavigationBar` 后系统侧滑返回手势失效的问题，并统一深色背景与状态栏样式转发。
@@ -410,7 +413,7 @@
 - **涉及知识点**：`interactivePopGestureRecognizer` 原理与代理接管、导航栈状态守卫（`isTransitioning` + `transitionCoordinator`）、手势失败依赖（Failure Requirement）、状态栏外观转发。
 
 #### 42. `SpotifyClone/Controllers/Main/SCPremiumPlaceholderViewController.h` & `.m`
-- **做什么的**：Premium 会员 Tab 的深色风格诚实占位页。
+- **做什么的**：原 Premium 会员页占位组件，当前四栏导航未挂载。
 - **重点看什么**：`UIScrollView` + Masonry 垂直滚动内容撑开技巧（`contentView` 约束到 `scrollView` 四边并固定宽度）。
 - **涉及知识点**：`UIScrollView` 与 Auto Layout / Masonry 配合的标准写法。
 
@@ -502,13 +505,35 @@
 - **涉及知识点**：`UICollectionViewCompositionalLayout`（`NSCollectionLayoutItem` / `Group` / `Section` / `BoundarySupplementaryItem`）、正交滚动（Orthogonal Scrolling）、下拉刷新（`UIRefreshControl`）。
 
 #### 55. `SpotifyClone/Controllers/Search/SCSearchViewController.h` & `.m`（★ 交互最复杂）
-- **做什么的**：完整搜索系统（未激活态彩色分类浏览网格 + 激活态 WCDB 搜索历史与联想词 + 320ms 防抖 `/cloudsearch` 4 分类分页结果 + 真实网络错误重试态）。
+- **做什么的**：完整搜索系统（未激活态彩色分类浏览网格 + 激活态 WCDB 搜索历史与联想词 + 320ms 联想防抖 + `/cloudsearch` 4 分类分页结果 + 真实网络错误重试态）。
 - **重点看什么**：
   - **三态切换状态机**：浏览分类态（Browse） ↔ 输入历史/联想态（History/Suggest） ↔ 搜索结果态（Result，含歌曲/专辑/艺人/歌单 4 个子 Tab）。
   - **320ms 搜索防抖（Debounce）**：每次输入变化取消前一个 `dispatch_block_t`（或 `NSObject cancelPreviousPerformRequestsWithTarget:`）并重新延时 320ms 触发，同时配合 `SCSearchService cancelCurrentSearch` 取消未返回的旧网络请求。
   - 滚动到底部自动分页加载更多（`scrollViewDidScroll:` 触发 `offset` 递增）。
   - 搜索历史单条左滑删除、一键清空与多账号隔离。
-- **涉及知识点**：复杂页面状态机管理、输入防抖（Debounce）与网络取消联动、多 Tab 分页缓存（切换歌曲/专辑/艺人/歌单子 Tab 不丢状态）、真实弱网/断网错误处理。
+- **涉及知识点**：页面状态切换、输入防抖与请求取消、分页和过期响应过滤、真实弱网/断网错误处理。
+
+---
+
+### 第 10 阶段：评论与社交（56 ~ 59）
+
+#### 56. `SpotifyClone/Models/SCCommentModel.h` & `.m`
+- **做什么的**：把作者、正文、时间和上级引用映射成对象。
+- **重点看什么**：[模型实现](../SpotifyClone/Models/SCCommentModel.m)用 `modelCustomPropertyMapper` 把 JSON 的 `timeStr` 映射到 `timeText`，用 `modelContainerPropertyGenericClass` 指定 `beReplied` 数组元素类型。
+- **自测**：`beReplied` 表示这条评论引用了谁，不是楼下回复列表。回复列表从哪里拿？见下一站。
+
+#### 57. `SpotifyClone/Services/SCCommentService.h` & `.m`
+- **做什么的**：读取远端主评与楼层回复，合并按本机账号和歌曲保存的操作。
+- **重点看什么**：[服务实现](../SpotifyClone/Services/SCCommentService.m)的 `fetchThreads:` 取热门主评首屏；`expandThread:completion:` 先看缓存是否够显示，再决定是否请求下一页。`cursor` 决定从哪一页取，`visibleCount` 决定展示多少条。
+- **自测**：请求未完成就收起楼层，为什么不会被晚到的响应重新撑开？看 `collapseThread:` 如何增加 `pageGeneration`，以及回调如何比较请求发出时的值。
+
+#### 58. `SpotifyClone/Controllers/Player/SCCommentSheetViewController.h` & `.m`
+- **做什么的**：完整播放器按歌曲 ID 打开[评论抽屉](../SpotifyClone/Controllers/Player/SCCommentSheetViewController.m)，展示楼层并处理回复输入。
+- **重点看什么**：比较 `replyRoot`（回复归属的楼层）和 `target`（具体回复谁）。选中楼内某条回复，再追 `saveText:root:target:`，观察为什么新回复只在本机可见。
+
+#### 59. `SpotifyClone/Controllers/Social/SCSocialViewController.h` & `.m`
+- **做什么的**：第四个 Tab 展示本机账号、当前曲目和系统分享入口。
+- **重点看什么**：在[社交页](../SpotifyClone/Controllers/Social/SCSocialViewController.m)对比 `refreshSong:`、`shareSong` 和 `showServiceStatus:`。播放通知只在当前 App 内分发，分享发送的是公开链接；好友、私聊和一起听仍未连接业务后端。
 
 ---
 
@@ -518,10 +543,13 @@
 
 1. **启动与自动登录链路**
    `SceneDelegate.m` → `SCAppCoordinator.m (start)` → `SCDatabaseManager.mm (setupDatabase)` → `SCUserManager.m (restoreSessionWithCompletion:)` → `SCAppCoordinator.m (showMainInterfaceAnimated:)` → `SCHomeViewController.m (viewDidLoad)`
-2. **点击一首歌播放到全端同步链路**
+2. **点击未下载歌曲到本机各播放器界面同步**
    `SCHomeViewController.m` → `SCMusicPlayerManager.m (playSongs:startIndex:)` → `SCDownloadManager.m (localAudioURLForSongId:)` → `SCMusicService.m (fetchPlayableURLForSongId:)` → `SCMusicPlayerManager.m (startAVPlayerWithURL:)` → 通知广播 → `SCMiniPlayerView.m` & `SCFullPlayerViewController.m` & `SCLyricViewController.m` & `SCRemoteCommandManager.m`
-3. **搜索防抖与 301 自动兜底链路**
-   `SCSearchViewController.m`（输入触发 320ms 防抖）→ `SCSearchService.m (cancelCurrentSearch & searchWithKeyword:)` → `SCNetworkManager.m (executeGET:)` → 遇 301 调 `/register/anonimous` 重试 → `SCSongModel.m (YYModel 解析)` → `SCLibraryManager.m (addSearchKeyword:)` → `SCDatabaseManager.mm`
+3. **跟着一次搜索走：每个断点看什么？**
+   - [搜索页](../SpotifyClone/Controllers/Search/SCSearchViewController.m)：输入“周杰伦”，停顿约 320ms，观察 `triggerLiveSuggest`。切换到歌曲分类，追 `executeFilteredSearchForKeyword:type:reset:saveHistory:`。注意保存搜索历史是可选操作，发生在发请求前。
+   - [搜索服务](../SpotifyClone/Services/SCSearchService.m)：在发起 `GET` 前用 `po params` 查看 `keywords`、`type`、`limit`、`offset`。歌曲第一页通常是 `type=1, limit=20, offset=0`。联想预览也会查艺人和歌单，不要把它们当成重复请求。
+   - [网络层](../SpotifyClone/Services/SCNetworkManager.m)：在 `executeGET:parameters:allowAnonRetry:success:failure:` 中执行 `po path` 和 `po self.sessionManager.baseURL`。路径应为 `/cloudsearch`，默认主机为 `music.api.yezau.com`。仅 JSON 业务码为 301 时才进入匿名重试；不要打印 Cookie。
+   - **回到搜索服务**：在 `hasMore` 计算后比较 `items.count`、`totalCount` 和 `offset`。再回控制器检查 `myToken` 是否等于 `searchToken`。如果请求成功但列表没有更新，先确认它是否已过期。
 4. **喜欢歌曲与多账号隔离链路**
    `SCSongTableViewCell.m (SCSongActionHelper)` → `SCLibraryManager.m (toggleLikeSong:)` → 更新内存 `NSSet` + 写 `SCDatabaseManager.mm (sc_favorites)` → 广播 `SCLibraryDidChangeNotification` → `SCLibraryViewController.m` 自动刷新
 5. **离线下载、暂停续传与安全清理链路**
@@ -531,17 +559,19 @@
 
 ## 四、推荐学习节奏与动手打卡清单（建议 7~10 天吃透）
 
-- [ ] **Day 1（01 ~ 11）**：跑通本地 API + 模拟器编译运行；读完配置、启动链和 Utils。
+- [ ] **Day 1（01 ~ 11）**：不启动本机 Node，编译并核对默认 HTTPS 地址；读完配置、启动链和 Utils。
   - *小练习*：在 `SCTheme.m` 临时改一下 `brandGreenColor` 跑一次看全局绿色怎么联动变化（验证完改回）。
 - [ ] **Day 2（12 ~ 20）**：读完全部 9 组 Models，重点看 `SCSongModel.m` 的 YYModel 兼容和 `SCLyricParser.m` 的正则 + 二分查找。
   - *小练习*：在 `SCLyricModel.m` 的 `lineIndexForTime:` 打断点，观察播放时每秒 4 次查找到的行号变化。
 - [ ] **Day 3（21 ~ 25）**：读完 Services 网络层和 `SCDatabaseManager.mm` 10 张表。
-  - *小练习*：关闭本地 `node app.js` 后下拉刷新首页，观察 `SCNetworkManager.m` 如何捕获错误并回传给 UI；再打印 `dbPath` 用 SQLite 工具打开查看真实 10 张表数据。
+  - *小练习*：在默认配置下搜索一个新词，然后让测试设备断网再搜另一个词。比较成功与失败回调，恢复网络后重试。关闭 Mac 上的 Node 不会让远程接口断网。
 - [ ] **Day 4 ~ 5（26 ~ 32）**：精读全部 7 个 Managers（重点精读 `SCMusicPlayerManager.m` 和 `SCDownloadManager.m`）。
-  - *小练习*：在 `SCMusicPlayerManager.m` 观察 `loadToken` 在快速连点 5 次下一首时如何拦截过期的网络回调；尝试下载一首歌后关掉本地 API，验证离线秒播。
-- [ ] **Day 6（33 ~ 44）**：读完 5 组 Views、抽屉手势容器、5-Tab 拦截、自定义导航控制器与登录流。
+  - *小练习*：在 `SCMusicPlayerManager.m` 观察 `loadToken` 在快速连点 5 次下一首时如何拦截过期的网络回调；下载一首允许离线的歌曲，断网重开 App，验证本地播放分支没有请求播放链接。歌词仍可能单独联网。
+- [ ] **Day 6（33 ~ 44）**：读完 5 组 Views、抽屉手势容器、四栏导航装配、自定义导航控制器与登录流。
   - *小练习*：在 `SCDrawerContainerViewController.m` 的 `gestureRecognizerShouldBegin:` 打印 `startPoint.x` 和 `velocity`，并在二级详情页测试屏幕左边缘右滑，观察 `isMainNavigationAtRoot` 如何把左边缘手势让位给 `SCNavigationController` 的侧滑返回。
 - [ ] **Day 7（45 ~ 52）**：读完播放器三剑客、下载页、设置页和详情页三剑客。
   - *小练习*：在 `SCLyricViewController.m` 手动滑动歌词，断点追踪防自动回弹逻辑。
 - [ ] **Day 8 ~ 9（53 ~ 55）**：压轴攻克音乐库、首页 `CompositionalLayout` 和搜索三态防抖。
   - *小练习*：试着在 `SCHomeViewController.m` 给其中一个横向滚动分区改一下 `group` 宽度或间距，直观理解 `NSCollectionLayoutDimension` 的 `fractionalWidth` 和 `absolute`。
+- [ ] **Day 10（56 ~ 59）**：跟踪评论分页、收起复用和社交分享。
+  - *小练习*：展开同一楼层两次，记录两次的 `time` 和 `visibleCount`；收起再展开，预测是否会重新请求。再区分哪些数据来自远端、哪些来自本机。
