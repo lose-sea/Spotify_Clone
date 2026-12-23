@@ -42,6 +42,7 @@
 
 /// 启动协调流程：先建表再置入暗色占位页，最后异步恢复会话避免主线程被数据库读取阻塞
 - (void)start {
+    
 //    打开 WCDB 数据库文件并确保所需的表结构创建/升级完成
     [[SCDatabaseManager sharedManager] setupDatabase];
 
@@ -58,8 +59,10 @@
         if (loggedIn) {
             // 会话恢复后先重载当前 userId 隔离的曲库（收藏/自建歌单），再切到主界面
             [[SCLibraryManager sharedManager] reloadForCurrentUser];
+            // 直接进入主界面
             [weakSelf showMainInterfaceAnimated:NO];
         } else {
+            // 进入登录界面
             [weakSelf showLoginFlowAnimated:NO];
         }
     }];
@@ -160,11 +163,14 @@
     [self switchRootViewController:containerVC animated:animated];
 }
 
+
+
 #pragma mark - Private
 
 /// 统一切换 UIWindow 的 rootViewController（切换后旧根控制器及其子控制器树会自动释放）
 - (void)switchRootViewController:(UIViewController *)rootViewController animated:(BOOL)animated {
     if (!animated) {
+        // 判断是打开 APP 之后第一次进入,不用动画
         self.window.rootViewController = rootViewController;
         return;
     }

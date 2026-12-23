@@ -49,7 +49,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
 
 /// 启动时读取本地保存的 userId 并异步查库恢复登录态
 - (void)restoreSessionWithCompletion:(void (^)(BOOL))completion {
-    NSString *savedId = [[NSUserDefaults standardUserDefaults] stringForKey:kSCCurrentUserIdDefaultsKey];
+    NSString *savedId = [[NSUserDefaults standardUserDefaults] stringForKey: kSCCurrentUserIdDefaultsKey];
     if (savedId.length == 0) {
         if (completion) completion(NO);
         return;
