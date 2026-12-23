@@ -1,4 +1,4 @@
-# SpotifyClone 音乐 API：远程实测与本机对照
+# 音乐 API 接口文档：远程实测与本机对照
 
 **当前默认地址：https://music.api.yezau.com**。这是第三方兼容服务，远程版本未知，不需要在 Mac 启动 Node。仅用于个人学习，遵守服务条款与版权限制。搜索词和资源 ID 会发给第三方，不要上传真实账号密码或登录 Cookie，也不要公开带签名的音频 URL。
 
@@ -56,7 +56,7 @@ node app.js
 
 ### 1.2 切换环境
 
-模拟器在 `Config/Secrets.xcconfig` 覆盖 `SC_API_BASE_URL = http:/$()/localhost:3000`，真机使用可达的 Mac 地址。切换后重新编译，详见[运行指南第四节](SETUP_AND_ESSENTIALS_GUIDE.md)。该服务独立于 iOS 仓库，无需改动服务端源码。
+模拟器在 `Config/Secrets.xcconfig` 覆盖 `SC_API_BASE_URL = http:/$()/localhost:3000`，真机使用可达的 Mac 地址。切换后重新编译，详见[运行指南第四节](工程搭建与环境配置.md)。该服务独立于 iOS 仓库，无需改动服务端源码。
 
 ### 1.3 服务端内置行为注意
 - **2 分钟内存缓存**：`server.js` 启用了 `apicache('2 minutes')`；需要绕过缓存时附带 `timestamp=<毫秒时间戳>` 参数。

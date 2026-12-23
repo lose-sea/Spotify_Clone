@@ -3,7 +3,7 @@
 //  SpotifyClone
 //
 //  【架构定位】Utils 工具层 - 全局视觉设计系统（Design Tokens）。
-//  全局深色视觉设计 Token 与布局尺寸常量（严格对应 Docs/UI_SPEC.md）。
+//  全局深色视觉设计 Token 与布局尺寸常量（见 Docs/逐文件深度学习指南.md 第 08 站）。
 //  所有 Controller 与自定义 View 必须通过本类取色与取字号，严禁硬编码色值。
 //
 
