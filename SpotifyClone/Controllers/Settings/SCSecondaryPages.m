@@ -13,6 +13,7 @@
 #import "SCSecondaryPages.h"
 #import "SCAvatarMediaViewControllers.h"
 #import "../Detail/SCPlaylistDetailViewController.h"
+#import "../Download/SCDownloadViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCURLHelper.h"
 #import "../../Utils/SCToast.h"
@@ -256,6 +257,7 @@
 
 #pragma mark - SCProfileViewController（1:1 对照实机个人资料截图）
 
+@interface SCProfileViewController () <UITableViewDataSource, UITableViewDelegate, PHPickerViewControllerDelegate>
 
 /// 主体列表，顶部挂载自定义渐变个人资料卡作为 tableHeaderView，下方固定展示「我的喜欢」「我的下载」及自建歌单。
 @property (nonatomic, strong) UITableView *tableView;
@@ -271,13 +273,15 @@
 @property (nonatomic, strong) UILabel *nameLabel;
 /// 粉丝与关注统计富文本标签（格式：`0 位粉丝 · N 关注`）。
 @property (nonatomic, strong) UILabel *followStatsLabel;
-/// 无自建歌单时的空态引导标签。
-@property (nonatomic, strong) UILabel *emptyPlaylistLabel;
 
 /// 当前用户自建歌单列表（按 userId 从 WCDB 隔离读取）。
 @property (nonatomic, copy) NSArray<SCPlaylistModel *> *userPlaylists;
 /// 当前用户关注的艺人数量（来源于 WCDB 收藏表中类型为 SCFavoriteTargetArtist 的记录数）。
 @property (nonatomic, assign) NSInteger followingCount;
+/// 当前用户喜欢的歌曲数量（用于置顶「我的喜欢」副标题）。
+@property (nonatomic, assign) NSInteger likedSongsCount;
+/// 当前用户已下载歌曲数量（用于置顶「我的下载」副标题）。
+@property (nonatomic, assign) NSInteger downloadsCount;
 
 @end
 
@@ -299,10 +303,11 @@
     [self setupBackButton];
     [self refreshProfile];
 
-    // 监听用户信息变更（如修改昵称）及曲库变更（如增删歌单、关注艺人），及时刷新资料页。
+    // 监听用户信息变更（如修改昵称/头像）、曲库变更（如增删歌单、喜欢、关注艺人）及下载变更，及时刷新资料页。
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(refreshProfile) name:SCUserDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(refreshProfile) name:SCLibraryDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(refreshProfile) name:SCDownloadDidUpdateNotification object:nil];
 }
 
 /// 每次页面重新出现时刷新一次资料与歌单数，确保从歌单详情页增删歌曲后返回时曲目数保持最新。
@@ -349,20 +354,6 @@
 
     [_tableView mas_makeConstraints:^(MASConstraintMaker *make) {
         make.edges.equalTo(self.view);
-    }];
-
-    _emptyPlaylistLabel = [[UILabel alloc] init];
-    _emptyPlaylistLabel.text = @"还没有自建歌单，点右上角「管理」新建一个吧";
-    _emptyPlaylistLabel.font = [SCTheme subheadlineFont];
-    _emptyPlaylistLabel.textColor = [SCTheme textSecondaryColor];
-    _emptyPlaylistLabel.textAlignment = NSTextAlignmentCenter;
-    _emptyPlaylistLabel.hidden = YES;
-    [self.view addSubview:_emptyPlaylistLabel];
-    [_emptyPlaylistLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.centerX.equalTo(self.view);
-        make.top.equalTo(self.view).offset(400.0);
-        make.left.equalTo(self.view).offset(28.0);
-        make.right.equalTo(self.view).offset(-28.0);
     }];
 }
 
@@ -471,6 +462,17 @@
     sectionTitle.textColor = [SCTheme textPrimaryColor];
     [header addSubview:sectionTitle];
 
+    UIButton *createPlaylistBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIImageSymbolConfiguration *plusCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightSemibold];
+    [createPlaylistBtn setImage:[UIImage systemImageNamed:@"plus" withConfiguration:plusCfg] forState:UIControlStateNormal];
+    [createPlaylistBtn setTitle:@" 创建歌单" forState:UIControlStateNormal];
+    createPlaylistBtn.tintColor = [SCTheme textPrimaryColor];
+    [createPlaylistBtn setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
+    createPlaylistBtn.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+    [createPlaylistBtn addTarget:self action:@selector(handleManagePlaylists) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:createPlaylistBtn];
+
+    [_avatarContainer mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(header).offset(safeTop + 52.0);
         make.left.equalTo(header).offset(SCMarginHorizontal);
         make.size.mas_equalTo(CGSizeMake(112.0, 112.0));
@@ -517,7 +519,7 @@
         make.left.equalTo(header).offset(SCMarginHorizontal);
         make.bottom.equalTo(header).offset(-10.0);
     }];
-    [manageBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+    [createPlaylistBtn mas_makeConstraints:^(MASConstraintMaker *make) {
         make.right.equalTo(header).offset(-SCMarginHorizontal);
         make.centerY.equalTo(sectionTitle);
         make.height.mas_equalTo(32.0);
@@ -528,7 +530,7 @@
 
 #pragma mark - Data Refresh
 
-/// 从 SCUserManager 与 WCDB 刷新头像配色、渐变色、关注艺人数与自建歌单列表。
+/// 从 SCUserManager、WCDB 与下载管理器刷新头像、渐变色、关注艺人数、喜欢/下载计数与自建歌单列表。
 - (void)refreshProfile {
     SCUserModel *u = [SCUserManager sharedManager].currentUser;
     BOOL isGuest = u.isGuest;
@@ -560,16 +562,21 @@
     ];
 
     __weak typeof(self) weakSelf = self;
-    // 异步读取 WCDB 中当前用户关注的歌手总数，更新 `0 位粉丝 · N 关注` 富文本。
+    // 异步读取关注歌手总数、喜欢的歌曲数、已下载歌曲数与自建歌单列表。
     [[SCLibraryManager sharedManager] fetchFavoritesByType:SCFavoriteTargetArtist completion:^(NSArray<SCFavoriteRecord *> *artists) {
         weakSelf.followingCount = (NSInteger)artists.count;
         [weakSelf updateFollowStatsText];
     }];
-
-    // 异步读取 WCDB 中当前用户的自建歌单列表。
+    [[SCLibraryManager sharedManager] fetchLikedSongsWithCompletion:^(NSArray<SCSongModel *> *songs) {
+        weakSelf.likedSongsCount = (NSInteger)songs.count;
+        [weakSelf.tableView reloadData];
+    }];
+    [[SCDownloadManager sharedManager] fetchCurrentUserDownloadsWithCompletion:^(NSArray<SCDownloadModel *> *downloads) {
+        weakSelf.downloadsCount = (NSInteger)downloads.count;
+        [weakSelf.tableView reloadData];
+    }];
     [[SCLibraryManager sharedManager] fetchUserPlaylistsWithCompletion:^(NSArray<SCPlaylistModel *> *pls) {
         weakSelf.userPlaylists = pls ?: @[];
-        weakSelf.emptyPlaylistLabel.hidden = (weakSelf.userPlaylists.count > 0);
         [weakSelf.tableView reloadData];
     }];
 }
@@ -794,10 +801,11 @@
 #pragma mark - UITableViewDataSource & Delegate
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)self.userPlaylists.count;
+    // 顶部固定两行：「我的喜欢」和「我的下载」
+    return 2 + (NSInteger)self.userPlaylists.count;
 }
 
-/// 构建或复用个人自建歌单单元格：Masonry 约束仅在首次创建 cell 时声明一次，复用时仅刷新图片/文案与 tag。
+/// 构建或复用个人歌单单元格：Masonry 约束仅在首次创建 cell 时声明一次，复用时取消旧图片加载并重置背景色与 tag。
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ProfilePlaylistCell"];
     if (!cell) {
@@ -854,12 +862,47 @@
         }];
     }
 
-    SCPlaylistModel *pl = self.userPlaylists[indexPath.row];
     UIImageView *iv = [cell.contentView viewWithTag:701];
     UILabel *titleLbl = [cell.contentView viewWithTag:702];
     UILabel *subLbl = [cell.contentView viewWithTag:703];
-    UIButton *moreBtn = [cell.contentView viewWithTag:704];
-    moreBtn.tag = indexPath.row;
+    UIButton *moreBtn = nil;
+    for (UIView *sub in cell.contentView.subviews) {
+        if ([sub isKindOfClass:[UIButton class]]) {
+            moreBtn = (UIButton *)sub;
+            break;
+        }
+    }
+    [iv sd_cancelCurrentImageLoad];
+
+    if (indexPath.row == 0) {
+        iv.backgroundColor = [SCTheme colorWithHex:0x5237D1 alpha:1.0];
+        iv.contentMode = UIViewContentModeCenter;
+        UIImageSymbolConfiguration *hCfg = [UIImageSymbolConfiguration configurationWithPointSize:22.0 weight:UIImageSymbolWeightBold];
+        iv.image = [UIImage systemImageNamed:@"heart.fill" withConfiguration:hCfg];
+        iv.tintColor = [SCTheme textPrimaryColor];
+        titleLbl.text = @"我的喜欢";
+        subLbl.text = [NSString stringWithFormat:@"歌单 · %ld 首歌曲", (long)self.likedSongsCount];
+        moreBtn.hidden = YES;
+        return cell;
+    }
+
+    if (indexPath.row == 1) {
+        iv.backgroundColor = [SCTheme colorWithHex:0x1E4D32 alpha:1.0];
+        iv.contentMode = UIViewContentModeCenter;
+        UIImageSymbolConfiguration *dCfg = [UIImageSymbolConfiguration configurationWithPointSize:22.0 weight:UIImageSymbolWeightBold];
+        iv.image = [UIImage systemImageNamed:@"arrow.down.circle.fill" withConfiguration:dCfg];
+        iv.tintColor = [SCTheme brandGreenColor];
+        titleLbl.text = @"我的下载";
+        subLbl.text = [NSString stringWithFormat:@"已下载 · %ld 首歌曲", (long)self.downloadsCount];
+        moreBtn.hidden = YES;
+        return cell;
+    }
+
+    NSInteger playlistIdx = indexPath.row - 2;
+    SCPlaylistModel *pl = self.userPlaylists[playlistIdx];
+    iv.backgroundColor = [SCTheme cardColor];
+    moreBtn.hidden = NO;
+    moreBtn.tag = playlistIdx;
 
     titleLbl.text = pl.name;
     subLbl.text = pl.trackCount > 0 ? [NSString stringWithFormat:@"0 个人收藏 · %ld 首歌曲", (long)pl.trackCount] : @"0 个人收藏";
@@ -876,11 +919,22 @@
     return cell;
 }
 
-/// 点击自建歌单行进入对应的歌单详情页（SCPlaylistDetailViewController）。
+/// 点击「我的喜欢」/「我的下载」或自建歌单行，跳转到对应详情页。
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    SCPlaylistModel *pl = self.userPlaylists[indexPath.row];
-    [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
+    if (indexPath.row == 0) {
+        [self.navigationController pushViewController:[SCPlaylistDetailViewController likedSongsController] animated:YES];
+        return;
+    }
+    if (indexPath.row == 1) {
+        [self.navigationController pushViewController:[[SCDownloadViewController alloc] init] animated:YES];
+        return;
+    }
+    NSInteger playlistIdx = indexPath.row - 2;
+    if (playlistIdx >= 0 && playlistIdx < (NSInteger)self.userPlaylists.count) {
+        SCPlaylistModel *pl = self.userPlaylists[playlistIdx];
+        [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
+    }
 }
 
 @end
