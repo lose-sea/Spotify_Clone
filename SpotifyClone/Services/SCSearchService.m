@@ -83,10 +83,6 @@
                 items = [NSArray yy_modelArrayWithClass:[SCPlaylistModel class] json:result[@"playlists"]] ?: @[];
                 totalCount = [result[@"playlistCount"] integerValue];
                 break;
-            case SCSearchTypeRadio:
-                items = [NSArray yy_modelArrayWithClass:[SCRadioModel class] json:result[@"djRadios"]] ?: @[];
-                totalCount = [result[@"djRadiosCount"] integerValue];
-                break;
         }
 
         // 分页边界判定：已拉取条数小于服务端总数且本次确实返回了数据，才认为还有下一页（避免服务端虚标总数时死循环加载）

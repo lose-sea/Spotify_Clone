@@ -19,8 +19,7 @@ typedef NS_ENUM(NSInteger, SCFavoriteTargetType) {
     SCFavoriteTargetSong = 0,       // 歌曲
     SCFavoriteTargetPlaylist = 1,       // 歌单
     SCFavoriteTargetAlbum = 2,      // 专辑
-    SCFavoriteTargetArtist = 3,     // 艺人
-    SCFavoriteTargetRadio = 4       // 播客/有声书电台
+    SCFavoriteTargetArtist = 3      // 艺人
 };
 
 

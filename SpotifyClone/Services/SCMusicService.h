@@ -16,7 +16,6 @@
 #import "../Models/SCAlbumModel.h"
 #import "../Models/SCArtistModel.h"
 #import "../Models/SCPlaylistModel.h"
-#import "../Models/SCRadioModel.h"
 #import "../Models/SCLyricModel.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -43,8 +42,7 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSInteger, SCHomeMoreSectionStyle) {
     SCHomeMoreSectionStylePlaylist = 0, // 横向方形歌单卡片（SCHomeTagMediaCardCell）
     SCHomeMoreSectionStyleAlbum,        // 横向方形专辑卡片（SCHomeTagMediaCardCell，带专辑/EP标签）
-    SCHomeMoreSectionStyleArtist,       // 横向正圆艺人卡片（SCHomeArtistCircleCell）
-    SCHomeMoreSectionStyleRadio         // 横向方形播客/有声书卡片（SCHomeTagMediaCardCell，带分类标签）
+    SCHomeMoreSectionStyleArtist        // 横向正圆艺人卡片（SCHomeArtistCircleCell）
 };
 
 /// 首页上拉分页加载的单个动态分区模型
@@ -64,38 +62,13 @@ typedef NS_ENUM(NSInteger, SCHomeMoreSectionStyle) {
 /// @note 允许部分接口失败时的优雅降级：仅当 5 个接口全部失败时才通过 error 回调报错
 + (void)fetchHomeFeedWithCompletion:(void (^)(SCHomeFeedPayload * _Nullable payload, NSError * _Nullable error))completion;
 
-/// 首页上拉分页加载更多分区（filterIndex: 0=全部[最多6页], 1=音乐[最多4页], 3=播客[最多3页], 4=有声书[最多2页]）
+/// 首页上拉分页加载更多分区（filterIndex: 0=全部[最多6页], 1=音乐[最多4页]）
 /// @note 内部通过预分配槽位数组 + @synchronized 保证异步并发响应后分区顺序严格稳定
 + (void)fetchHomeMoreSectionsForPage:(NSInteger)page
                          filterIndex:(NSInteger)filterIndex
                           completion:(void (^)(NSArray<SCHomeMoreSection *> * _Nullable sections,
                                                BOOL hasMore,
                                                NSError * _Nullable error))completion;
-
-/// 并发拉取首页「播客」或「有声书」频道首屏推荐分区与顶部快捷入口
-+ (void)fetchRadioFeedForAudiobook:(BOOL)isAudiobook
-                        completion:(void (^)(NSArray<SCRadioModel *> * _Nullable shortcutRadios,
-                                             NSArray<SCHomeMoreSection *> * _Nullable sections,
-                                             NSError * _Nullable error))completion;
-
-/// 并发获取电台/播客/有声书详情（/dj/detail）与分页节目列表（/dj/program）
-+ (void)fetchRadioDetailWithId:(NSString *)radioId
-                         limit:(NSInteger)limit
-                        offset:(NSInteger)offset
-                    completion:(void (^)(SCRadioModel * _Nullable radio,
-                                         NSArray<SCSongModel *> * _Nullable episodes,
-                                         BOOL hasMore,
-                                         NSInteger totalCount,
-                                         NSError * _Nullable error))completion;
-
-/// 分页拉取电台/播客/有声书节目分集列表（/dj/program），每期映射为 SCSongModel 直接复用播放器
-+ (void)fetchRadioProgramsWithId:(NSString *)radioId
-                           limit:(NSInteger)limit
-                          offset:(NSInteger)offset
-                      completion:(void (^)(NSArray<SCSongModel *> * _Nullable episodes,
-                                           BOOL hasMore,
-                                           NSInteger totalCount,
-                                           NSError * _Nullable error))completion;
 
 /// 实时拉取单曲播放地址（/song/url/v1），解析试听区间并自动升级 HTTPS
 /// @note 播放链接带有 CDN 时效签名，严禁写入 WCDB 持久化，每次播放在线歌曲或发起下载前必须实时获取

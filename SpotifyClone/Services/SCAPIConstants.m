@@ -36,16 +36,6 @@ NSString *const SCAPIPathArtistSongs       = @"/artist/songs";
 NSString *const SCAPIPathArtistAlbum       = @"/artist/album";
 NSString *const SCAPIPathArtistDesc        = @"/artist/desc";
 
-#pragma mark - 播客与有声书（DJ 电台）路径
-NSString *const SCAPIPathDJHot               = @"/dj/hot";
-NSString *const SCAPIPathDJToplist           = @"/dj/toplist";
-NSString *const SCAPIPathDJRecommend         = @"/dj/recommend";
-NSString *const SCAPIPathDJPersonalize       = @"/dj/personalize/recommend";
-NSString *const SCAPIPathDJRadioHot          = @"/dj/radio/hot";
-NSString *const SCAPIPathDJRecommendType     = @"/dj/recommend/type";
-NSString *const SCAPIPathDJDetail            = @"/dj/detail";
-NSString *const SCAPIPathDJProgram           = @"/dj/program";
-
 #pragma mark - 匿名游客兜底路径
 NSString *const SCAPIPathRegisterAnonimous = @"/register/anonimous";
 

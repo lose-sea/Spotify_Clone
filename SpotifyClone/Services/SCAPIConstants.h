@@ -49,16 +49,6 @@ FOUNDATION_EXPORT NSString *const SCAPIPathArtistSongs;       // 分页获取艺
 FOUNDATION_EXPORT NSString *const SCAPIPathArtistAlbum;       // 分页获取艺人专辑列表
 FOUNDATION_EXPORT NSString *const SCAPIPathArtistDesc;        // 获取艺人详细简介
 
-#pragma mark - 播客与有声书（DJ 电台）接口
-FOUNDATION_EXPORT NSString *const SCAPIPathDJHot;             // 热门播客/电台
-FOUNDATION_EXPORT NSString *const SCAPIPathDJToplist;         // 热门电台榜单
-FOUNDATION_EXPORT NSString *const SCAPIPathDJRecommend;       // 推荐电台
-FOUNDATION_EXPORT NSString *const SCAPIPathDJPersonalize;     // 个性推荐电台
-FOUNDATION_EXPORT NSString *const SCAPIPathDJRadioHot;        // 分类热门电台（cateId）
-FOUNDATION_EXPORT NSString *const SCAPIPathDJRecommendType;   // 分类推荐电台（type）
-FOUNDATION_EXPORT NSString *const SCAPIPathDJDetail;          // 电台详情（rid）
-FOUNDATION_EXPORT NSString *const SCAPIPathDJProgram;         // 电台节目分集列表（rid）
-
 #pragma mark - 匿名鉴权兜底接口
 /// 游客匿名注册接口：当无 Cookie 请求遇到业务码 301（需要登录）时，由 SCNetworkManager 自动调用兜底
 FOUNDATION_EXPORT NSString *const SCAPIPathRegisterAnonimous;

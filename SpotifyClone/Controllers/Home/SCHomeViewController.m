@@ -19,7 +19,6 @@
 #import "../Detail/SCPlaylistDetailViewController.h"
 #import "../Detail/SCAlbumDetailViewController.h"
 #import "../Detail/SCArtistDetailViewController.h"
-#import "../Detail/SCRadioDetailViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCURLHelper.h"
 #import "../../Utils/SCToast.h"
@@ -86,10 +85,10 @@ static NSString *const SCHomeGlobalFooterKind = @"SCHomeGlobalFooter";
     }
     if (loading) {
         [self.spinner startAnimating];
-        self.statusLabel.text = @"正在为你发现更多内容...";
+        self.statusLabel.text = @"正在为你发现更多音乐...";
     } else if (hasMore) {
         [self.spinner stopAnimating];
-        self.statusLabel.text = @"继续下滑，探索更多精选内容";
+        self.statusLabel.text = @"继续下滑，探索更多精选歌单";
     } else {
         [self.spinner stopAnimating];
         self.statusLabel.text = @"— 已为你呈现全部精选内容 —";
@@ -130,13 +129,13 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 @property (nonatomic, strong) UIButton *musicChipButton;
 /// 「关注中」二级胶囊按钮（tag = 2，仅在选中音乐或关注中时展开显示）
 @property (nonatomic, strong) UIButton *followingChipButton;
-/// 「播客」胶囊按钮（tag = 3，点击切换至真实播客推荐频道）
+/// 「播客」胶囊按钮（tag = 3，点击弹出暂未支持毛玻璃提示，不改变当前筛选态）
 @property (nonatomic, strong) UIButton *podcastChipButton;
-/// 「有声书」胶囊按钮（tag = 4，点击切换至真实有声书推荐频道）
+/// 「有声书」胶囊按钮（tag = 4，点击弹出暂未支持毛玻璃提示，不改变当前筛选态）
 @property (nonatomic, strong) UIButton *audiobookChipButton;
 
-/// 当前激活的内容筛选下标：0=全部, 1=音乐, 2=关注中, 3=播客, 4=有声书
-@property (nonatomic, assign) NSInteger selectedFilterIndex; // 0:全部 1:音乐 2:关注中 3:播客 4:有声书
+/// 当前激活的内容筛选下标：0=全部, 1=音乐, 2=关注中（播客/有声书不切换该值）
+@property (nonatomic, assign) NSInteger selectedFilterIndex; // 0:全部 1:音乐 2:关注中
 
 /// 首页主列表（使用 UICollectionViewCompositionalLayout）
 @property (nonatomic, strong) UICollectionView *collectionView;
@@ -167,12 +166,6 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 @property (nonatomic, copy) NSArray<SCHomeMoreSection *> *visibleExtraSections;
 /// 递增请求令牌（Race Condition Guard）：每次全量刷新自增，丢弃过期网络回调防止旧数据覆盖新请求
 @property (nonatomic, assign) NSUInteger feedRequestToken;
-/// 播客(3) / 有声书(4) 频道独立状态与缓存
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSArray<SCRadioModel *> *> *radioShortcutsByFilter;
-@property (nonatomic, strong) NSMutableSet<NSNumber *> *radioLoadedFilters;
-@property (nonatomic, strong) NSMutableSet<NSNumber *> *loadingRadioFilters;
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *radioErrorByFilter;
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *radioRequestTokens;
 /// 上次分页加载失败的时间戳（CFAbsoluteTime），用于 scrollViewDidScroll 3 秒冷却防抖
 @property (nonatomic, assign) CFAbsoluteTime lastLoadMoreErrorTime;
 /// 全局底部加载视图弱引用（必须 weak：该视图本身由 collectionView 持有，strong 引用会构成循环引用）
@@ -203,11 +196,6 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     self.hasMoreByFilter = [NSMutableDictionary dictionary];
     self.loadingMoreFilters = [NSMutableSet set];
     self.visibleExtraSections = @[];
-    self.radioShortcutsByFilter = [NSMutableDictionary dictionary];
-    self.radioLoadedFilters = [NSMutableSet set];
-    self.loadingRadioFilters = [NSMutableSet set];
-    self.radioErrorByFilter = [NSMutableDictionary dictionary];
-    self.radioRequestTokens = [NSMutableDictionary dictionary];
     self.followedArtists = @[];
     self.followedArtistSongs = @[];
 
@@ -341,8 +329,6 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     BOOL isAll       = (self.selectedFilterIndex == 0);
     BOOL isMusic     = (self.selectedFilterIndex == 1);
     BOOL isFollowing = (self.selectedFilterIndex == 2);
-    BOOL isPodcast   = (self.selectedFilterIndex == 3);
-    BOOL isAudiobook = (self.selectedFilterIndex == 4);
     // 只要选中「音乐」或「关注中」，外层容器就保持展开以露出「关注中」二级胶囊
     BOOL showFollowing = (isMusic || isFollowing);
 
@@ -361,10 +347,10 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         self.followingChipButton.backgroundColor = [UIColor clearColor];
         [self.followingChipButton setTitleColor:(isFollowing ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
 
-        self.podcastChipButton.backgroundColor = isPodcast ? [SCTheme brandGreenColor] : [SCTheme cardColor];
-        [self.podcastChipButton setTitleColor:(isPodcast ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
-        self.audiobookChipButton.backgroundColor = isAudiobook ? [SCTheme brandGreenColor] : [SCTheme cardColor];
-        [self.audiobookChipButton setTitleColor:(isAudiobook ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
+        self.podcastChipButton.backgroundColor = [SCTheme cardColor];
+        [self.podcastChipButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
+        self.audiobookChipButton.backgroundColor = [SCTheme cardColor];
+        [self.audiobookChipButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
 
         // 必须在动画闭包内强制刷新布局，Auto Layout 约束变化才会参与弹簧帧动画
         [self.topHeaderView layoutIfNeeded];
@@ -411,7 +397,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 
     _refreshControl = [[UIRefreshControl alloc] init];
     _refreshControl.tintColor = [SCTheme brandGreenColor];
-    [_refreshControl addTarget:self action:@selector(handleRefresh) forControlEvents:UIControlEventValueChanged];
+    [_refreshControl addTarget:self action:@selector(fetchHomeData) forControlEvents:UIControlEventValueChanged];
     _collectionView.refreshControl = _refreshControl;
 
     [self.view addSubview:_collectionView];
@@ -446,7 +432,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     _retryButton.titleLabel.font = [SCTheme subheadlineBoldFont];
     _retryButton.backgroundColor = [SCTheme textPrimaryColor];
     _retryButton.layer.cornerRadius = 20.0;
-    [_retryButton addTarget:self action:@selector(handleRefresh) forControlEvents:UIControlEventTouchUpInside];
+    [_retryButton addTarget:self action:@selector(fetchHomeData) forControlEvents:UIControlEventTouchUpInside];
 
     [_stateOverlayView addSubview:_stateTitleLabel];
     [_stateOverlayView addSubview:_retryButton];
@@ -508,7 +494,6 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
             case SCHomeMoreSectionStylePlaylist:
                 return [strongSelf horizontalCardSectionWithWidth:152.0 height:206.0];
             case SCHomeMoreSectionStyleAlbum:
-            case SCHomeMoreSectionStyleRadio:
                 return [strongSelf horizontalCardSectionWithWidth:152.0 height:222.0];
             case SCHomeMoreSectionStyleArtist:
                 return [strongSelf horizontalCardSectionWithWidth:146.0 height:186.0];
@@ -617,15 +602,6 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     }
 }
 
-/// 下拉刷新 / 错误重试：按当前选中的频道分发至音乐流或播客/有声书流
-- (void)handleRefresh {
-    if (self.selectedFilterIndex == 3 || self.selectedFilterIndex == 4) {
-        [self fetchRadioChannelDataForFilter:self.selectedFilterIndex forceReload:YES];
-    } else {
-        [self fetchHomeData];
-    }
-}
-
 /// 并发触发首页在线推荐流与本地关注艺人单曲聚合
 /// @note 使用自增 feedRequestToken 防范异步竞态：快速多次下拉刷新时，旧请求回调因 token 不匹配会被直接丢弃
 - (void)fetchHomeData {
@@ -642,94 +618,21 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         [strongSelf.refreshControl endRefreshing];
 
         if (error || !payload) {
-            if (strongSelf.selectedFilterIndex != 3 && strongSelf.selectedFilterIndex != 4) {
-                strongSelf.stateTitleLabel.text = error.localizedDescription ?: @"无法加载首页推荐，请稍后重试";
-                strongSelf.retryButton.hidden = NO;
-                strongSelf.stateOverlayView.hidden = NO;
-            }
+            strongSelf.stateTitleLabel.text = error.localizedDescription ?: @"无法加载首页推荐，请稍后重试";
+            strongSelf.retryButton.hidden = NO;
+            strongSelf.stateOverlayView.hidden = NO;
             return;
         }
-        // 全量刷新成功后仅清空音乐/全部 Tab（0/1）的分页缓存与错误冷却计时，保留播客/有声书缓存
-        [strongSelf.extraSectionsByFilter removeObjectForKey:@0];
-        [strongSelf.extraSectionsByFilter removeObjectForKey:@1];
-        [strongSelf.nextPageByFilter removeObjectForKey:@0];
-        [strongSelf.nextPageByFilter removeObjectForKey:@1];
-        [strongSelf.hasMoreByFilter removeObjectForKey:@0];
-        [strongSelf.hasMoreByFilter removeObjectForKey:@1];
-        [strongSelf.loadingMoreFilters removeObject:@0];
-        [strongSelf.loadingMoreFilters removeObject:@1];
+        // 全量刷新成功后清空各筛选页的分页缓存与错误冷却计时
+        [strongSelf.extraSectionsByFilter removeAllObjects];
+        [strongSelf.nextPageByFilter removeAllObjects];
+        [strongSelf.hasMoreByFilter removeAllObjects];
+        [strongSelf.loadingMoreFilters removeAllObjects];
         strongSelf.lastLoadMoreErrorTime = 0;
         strongSelf.feed = payload;
-        if (strongSelf.selectedFilterIndex != 3 && strongSelf.selectedFilterIndex != 4) {
-            [strongSelf rebuildSections];
-        }
+        [strongSelf rebuildSections];
     }];
     [self loadFollowedArtistsAndSongs];
-}
-
-/// 按频道拉取「播客(3)」或「有声书(4)」首屏推荐数据，带缓存与请求令牌防竞态
-- (void)fetchRadioChannelDataForFilter:(NSInteger)filterIndex forceReload:(BOOL)forceReload {
-    if (filterIndex != 3 && filterIndex != 4) return;
-    NSNumber *key = @(filterIndex);
-    if (!forceReload && ([self.radioLoadedFilters containsObject:key] || [self.loadingRadioFilters containsObject:key])) {
-        return;
-    }
-
-    BOOL isAudiobook = (filterIndex == 4);
-    NSUInteger token = self.radioRequestTokens[key].unsignedIntegerValue + 1;
-    self.radioRequestTokens[key] = @(token);
-    [self.loadingRadioFilters addObject:key];
-    [self.radioErrorByFilter removeObjectForKey:key];
-
-    if (self.selectedFilterIndex == filterIndex) {
-        self.stateOverlayView.hidden = YES;
-        NSArray *existing = self.extraSectionsByFilter[key];
-        if (existing.count == 0) {
-            [self.loadingView startAnimating];
-        }
-    }
-
-    __weak typeof(self) weakSelf = self;
-    [SCMusicService fetchRadioFeedForAudiobook:isAudiobook
-                                    completion:^(NSArray<SCRadioModel *> * _Nullable shortcutRadios,
-                                                 NSArray<SCHomeMoreSection *> * _Nullable sections,
-                                                 NSError * _Nullable error) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || strongSelf.radioRequestTokens[key].unsignedIntegerValue != token) return;
-        [strongSelf.loadingRadioFilters removeObject:key];
-        if (strongSelf.selectedFilterIndex == filterIndex) {
-            [strongSelf.loadingView stopAnimating];
-            [strongSelf.refreshControl endRefreshing];
-        }
-
-        if (error || sections.count == 0) {
-            NSString *msg = error.localizedDescription ?: (isAudiobook ? @"无法加载有声书推荐，请稍后重试" : @"无法加载播客推荐，请稍后重试");
-            strongSelf.radioErrorByFilter[key] = msg;
-            if (strongSelf.selectedFilterIndex == filterIndex) {
-                [strongSelf rebuildSections];
-            }
-            return;
-        }
-
-        [strongSelf.radioLoadedFilters addObject:key];
-        strongSelf.radioShortcutsByFilter[key] = shortcutRadios ?: @[];
-        strongSelf.extraSectionsByFilter[key] = sections;
-        strongSelf.nextPageByFilter[key] = @1;
-        strongSelf.hasMoreByFilter[key] = @YES;
-        [strongSelf.loadingMoreFilters removeObject:key];
-        strongSelf.lastLoadMoreErrorTime = 0;
-
-        if (strongSelf.selectedFilterIndex == filterIndex) {
-            [strongSelf rebuildSections];
-        }
-    }];
-}
-
-/// 获取当前播客/有声书频道的顶部快捷入口列表（最多 6 项）
-- (NSArray<SCRadioModel *> *)shortcutRadiosForCurrentFilter {
-    if (self.selectedFilterIndex != 3 && self.selectedFilterIndex != 4) return @[];
-    NSArray<SCRadioModel *> *list = self.radioShortcutsByFilter[@(self.selectedFilterIndex)] ?: @[];
-    return list.count > 6 ? [list subarrayWithRange:NSMakeRange(0, 6)] : list;
 }
 
 /// 优先拉取 WCDB 已关注艺人的真实热门单曲（最多并发查 4 位艺人，交替聚合最新单曲）
@@ -817,37 +720,6 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 /// 根据当前 selectedFilterIndex 与数据可用性重建 activeSections、切换可见分页扩展数据并刷新列表
 - (void)rebuildSections {
     NSMutableArray<NSNumber *> *secs = [NSMutableArray array];
-    BOOL isRadioChannel = (self.selectedFilterIndex == 3 || self.selectedFilterIndex == 4);
-    if (isRadioChannel) {
-        if ([self shortcutRadiosForCurrentFilter].count >= 2) {
-            [secs addObject:@(SCHomeSectionTypeShortcutGrid)];
-        }
-        self.activeSections = secs;
-        self.visibleExtraSections = self.extraSectionsByFilter[@(self.selectedFilterIndex)] ?: @[];
-        NSNumber *key = @(self.selectedFilterIndex);
-        NSString *errMsg = self.radioErrorByFilter[key];
-        BOOL isLoading = [self.loadingRadioFilters containsObject:key];
-        BOOL hasContent = (secs.count > 0 || self.visibleExtraSections.count > 0);
-        if (isLoading && !hasContent) {
-            [self.loadingView startAnimating];
-            self.stateOverlayView.hidden = YES;
-        } else {
-            [self.loadingView stopAnimating];
-            if (!hasContent && errMsg.length > 0) {
-                self.stateTitleLabel.text = errMsg;
-                self.retryButton.hidden = NO;
-                self.stateOverlayView.hidden = NO;
-            } else {
-                self.stateOverlayView.hidden = YES;
-            }
-        }
-        [self.collectionView.collectionViewLayout invalidateLayout];
-        [self.collectionView reloadData];
-        [self updateFooterState];
-        return;
-    }
-
-    [self.loadingView stopAnimating];
     if (self.selectedFilterIndex == 2) {
         if ([self currentReleaseSongs].count > 0) {
             [secs addObject:@(SCHomeSectionTypeFollowingReleases)];
@@ -884,20 +756,19 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     [self updateFooterState];
 }
 
-/// 分页加载更多推荐分区（「全部 / 音乐 / 播客 / 有声书」各自独立维护页码、缓存与加载中锁）
+/// 分页加载更多推荐分区（「全部 / 音乐」各自独立维护页码、缓存与加载中锁）
 /// @note 局部增量插入细节：使用 [UIView performWithoutAnimation:] 包裹 performBatchUpdates:insertSections:
 ///       避免整页闪烁或触发隐式动画；若切换 Tab 导致当前 section 数与预期不一致，则兜底调用 reloadData 防止越界崩溃
 - (void)loadMoreSections {
     NSInteger filterIndex = self.selectedFilterIndex;
-    if (filterIndex == 2 || (self.activeSections.count == 0 && self.visibleExtraSections.count == 0)) return;
+    if (filterIndex == 2 || self.activeSections.count == 0) return;
 
     NSNumber *key = @(filterIndex);
     BOOL hasMore = self.hasMoreByFilter[key] ? self.hasMoreByFilter[key].boolValue : YES;
     if ([self.loadingMoreFilters containsObject:key] || !hasMore) return;
 
     NSInteger requestingPage = self.nextPageByFilter[key] ? self.nextPageByFilter[key].integerValue : 1;
-    BOOL isRadioChannel = (filterIndex == 3 || filterIndex == 4);
-    NSUInteger token = isRadioChannel ? self.radioRequestTokens[key].unsignedIntegerValue : self.feedRequestToken;
+    NSUInteger token = self.feedRequestToken;
     [self.loadingMoreFilters addObject:key];
     [self updateFooterState];
 
@@ -907,9 +778,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
                                       completion:^(NSArray<SCHomeMoreSection *> * _Nullable newSections, BOOL moreAvailable, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         // 丢弃全量刷新前的过期分页结果
-        if (!strongSelf) return;
-        NSUInteger currentToken = isRadioChannel ? strongSelf.radioRequestTokens[key].unsignedIntegerValue : strongSelf.feedRequestToken;
-        if (currentToken != token) return;
+        if (!strongSelf || strongSelf.feedRequestToken != token) return;
         [strongSelf.loadingMoreFilters removeObject:key];
 
         if (error) {
@@ -958,7 +827,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 
 /// 同步全局底部加载 Footer 的显示状态与文案
 - (void)updateFooterState {
-    if (self.selectedFilterIndex == 2 || (self.activeSections.count == 0 && self.visibleExtraSections.count == 0)) {
+    if (self.selectedFilterIndex == 2 || self.activeSections.count == 0) {
         [self.footerView configureLoading:NO hasMore:NO visible:NO];
         return;
     }
@@ -975,31 +844,40 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     if (self.onAvatarTap) self.onAvatarTap();
 }
 
-/// 供外部直接切换顶部筛选频道
-- (void)selectFilterIndex:(NSInteger)index {
-    if (index < 0 || index > 4) return;
-    self.selectedFilterIndex = index;
-    [self updateChipStylesAnimated:YES];
-    if (index == 3 || index == 4) {
-        [self fetchRadioChannelDataForFilter:index forceReload:NO];
-    }
-    [self rebuildSections];
-    [self.collectionView setContentOffset:CGPointMake(0, -self.collectionView.contentInset.top) animated:YES];
-}
-
 /// 顶部筛选胶囊点击状态机：
-/// - 播客(3) / 有声书(4)：切换至对应真实频道，再次点击回退「全部(0)」；
+/// - 播客(3) / 有声书(4)：拦截并弹出深色毛玻璃「暂未支持」弹窗，不改变当前首页选中态与内容；
 /// - 关注中(2) 再次点击：回退到「音乐(1)」；
 /// - 音乐(1) 再次点击：回退到「全部(0)」并收起「关注中」二级胶囊；
 /// - 全部(0) 再次点击：无操作。
 - (void)handleChipTapped:(UIButton *)sender {
+    if (sender.tag == 3 || sender.tag == 4) {
+        NSString *name = (sender.tag == 3) ? @"播客" : @"有声书";
+        [self presentFrostedUnsupportedAlertForChannel:name];
+        return;
+    }
+
     NSInteger targetIndex = sender.tag;
     if (self.selectedFilterIndex == targetIndex) {
         if (targetIndex == 2) targetIndex = 1;
-        else if (targetIndex == 1 || targetIndex == 3 || targetIndex == 4) targetIndex = 0;
+        else if (targetIndex == 1) targetIndex = 0;
         else return;
     }
-    [self selectFilterIndex:targetIndex];
+    self.selectedFilterIndex = targetIndex;
+    [self updateChipStylesAnimated:YES];
+    [self rebuildSections];
+    // 切换筛选视图后平滑滚回顶部（注意扣除 top contentInset 以对齐初始位置）
+    [self.collectionView setContentOffset:CGPointMake(0, -self.collectionView.contentInset.top) animated:YES];
+}
+
+/// 原生深色毛玻璃警示框（保持当前首页不清空）
+/// @note 通过 overrideUserInterfaceStyle = UIUserInterfaceStyleDark 强制系统 Alert 采用深色毛玻璃材质，匹配 Spotify 暗色主题
+- (void)presentFrostedUnsupportedAlertForChannel:(NSString *)channelName {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"「%@」暂未支持", channelName]
+                                                                   message:@"当前版本仅支持音乐，欢迎继续畅听推荐歌曲。"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark - UICollectionViewDataSource
@@ -1018,10 +896,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[section] integerValue];
     switch (type) {
-        case SCHomeSectionTypeShortcutGrid:
-            return (self.selectedFilterIndex == 3 || self.selectedFilterIndex == 4)
-                ? (NSInteger)[self shortcutRadiosForCurrentFilter].count
-                : (NSInteger)[self shortcutPlaylistsForCurrentFilter].count;
+        case SCHomeSectionTypeShortcutGrid:      return (NSInteger)[self shortcutPlaylistsForCurrentFilter].count;
         case SCHomeSectionTypeQuickListenRows:   return (NSInteger)self.feed.listenSongs.count;
         case SCHomeSectionTypeTodayPicks:        return (NSInteger)self.feed.listenSongs.count;
         case SCHomeSectionTypeRadioPicks:        return MIN((NSInteger)self.feed.topArtists.count, 6);
@@ -1061,31 +936,14 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
                 [cell configureWithName:ar.name imageURL:ar.avatarURL];
                 return cell;
             }
-            case SCHomeMoreSectionStyleRadio: {
-                SCHomeTagMediaCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"TagMediaCell" forIndexPath:indexPath];
-                SCRadioModel *radio = extra.items[indexPath.item];
-                NSString *tag = radio.category.length > 0
-                    ? radio.category
-                    : (self.selectedFilterIndex == 4 ? @"有声书" : @"播客");
-                NSString *sub = radio.programCount > 0
-                    ? [NSString stringWithFormat:@"%@・%ld 期", radio.creatorName, (long)radio.programCount]
-                    : radio.creatorName;
-                [cell configureWithTitle:radio.name subtitle:sub tagText:tag imageURL:radio.coverURL];
-                return cell;
-            }
         }
     }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
     switch (type) {
         case SCHomeSectionTypeShortcutGrid: {
             SCQuickAccessCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"QuickCell" forIndexPath:indexPath];
-            if (self.selectedFilterIndex == 3 || self.selectedFilterIndex == 4) {
-                SCRadioModel *radio = [self shortcutRadiosForCurrentFilter][indexPath.item];
-                [cell configureWithTitle:radio.name imageURL:radio.coverURL];
-            } else {
-                SCPlaylistModel *pl = [self shortcutPlaylistsForCurrentFilter][indexPath.item];
-                [cell configureWithTitle:pl.name imageURL:pl.coverURL];
-            }
+            SCPlaylistModel *pl = [self shortcutPlaylistsForCurrentFilter][indexPath.item];
+            [cell configureWithTitle:pl.name imageURL:pl.coverURL];
             return cell;
         }
         case SCHomeSectionTypeQuickListenRows: {
@@ -1242,7 +1100,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 
 /// 监听纵向滚动位置：距底部 280pt 以内时触发无限滚动分页加载（含防重入与失败 3 秒冷却保护）
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-    if (self.selectedFilterIndex == 2 || (self.activeSections.count == 0 && self.visibleExtraSections.count == 0)) {
+    if (self.selectedFilterIndex == 2 || self.activeSections.count == 0) {
         return;
     }
     NSNumber *key = @(self.selectedFilterIndex);
@@ -1285,24 +1143,14 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
                 [self.navigationController pushViewController:[[SCArtistDetailViewController alloc] initWithArtist:ar] animated:YES];
                 break;
             }
-            case SCHomeMoreSectionStyleRadio: {
-                SCRadioModel *radio = extra.items[indexPath.item];
-                [self.navigationController pushViewController:[[SCRadioDetailViewController alloc] initWithRadio:radio] animated:YES];
-                break;
-            }
         }
         return;
     }
     SCHomeSectionType type = (SCHomeSectionType)[self.activeSections[indexPath.section] integerValue];
     switch (type) {
         case SCHomeSectionTypeShortcutGrid: {
-            if (self.selectedFilterIndex == 3 || self.selectedFilterIndex == 4) {
-                SCRadioModel *radio = [self shortcutRadiosForCurrentFilter][indexPath.item];
-                [self.navigationController pushViewController:[[SCRadioDetailViewController alloc] initWithRadio:radio] animated:YES];
-            } else {
-                SCPlaylistModel *pl = [self shortcutPlaylistsForCurrentFilter][indexPath.item];
-                [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
-            }
+            SCPlaylistModel *pl = [self shortcutPlaylistsForCurrentFilter][indexPath.item];
+            [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:pl] animated:YES];
             break;
         }
         case SCHomeSectionTypeQuickListenRows:

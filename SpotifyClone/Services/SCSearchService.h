@@ -14,7 +14,6 @@
 #import "../Models/SCAlbumModel.h"
 #import "../Models/SCArtistModel.h"
 #import "../Models/SCPlaylistModel.h"
-#import "../Models/SCRadioModel.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -23,8 +22,7 @@ typedef NS_ENUM(NSInteger, SCSearchType) {
     SCSearchTypeSong     = 1,    // 单曲 -> 解析为 SCSongModel 数组
     SCSearchTypeAlbum    = 10,   // 专辑 -> 解析为 SCAlbumModel 数组
     SCSearchTypeArtist   = 100,  // 艺人 -> 解析为 SCArtistModel 数组
-    SCSearchTypePlaylist = 1000, // 歌单 -> 解析为 SCPlaylistModel 数组
-    SCSearchTypeRadio    = 1009  // 播客/有声书电台 -> 解析为 SCRadioModel 数组
+    SCSearchTypePlaylist = 1000  // 歌单 -> 解析为 SCPlaylistModel 数组
 };
 
 @interface SCSearchService : NSObject

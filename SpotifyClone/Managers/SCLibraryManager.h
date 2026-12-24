@@ -17,7 +17,6 @@
 #import "../Models/SCAlbumModel.h"
 #import "../Models/SCArtistModel.h"
 #import "../Models/SCPlaylistModel.h"
-#import "../Models/SCRadioModel.h"
 #import "../Models/SCUserRecordModels.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -42,8 +41,6 @@ FOUNDATION_EXPORT NSNotificationName const SCLibraryDidChangeNotification;
 - (BOOL)isPlaylistFavorited:(NSString *)playlistId;
 /// 同步判断专辑是否已收藏
 - (BOOL)isAlbumFavorited:(NSString *)albumId;
-/// 同步判断播客/有声书是否已订阅
-- (BOOL)isRadioFavorited:(NSString *)radioId;
 
 /// 切换喜欢歌曲状态（先落盘歌曲元数据到全局表，再增删当前用户的收藏记录，完成后回调最新状态）
 - (void)toggleLikeSong:(SCSongModel *)song completion:(nullable void (^)(BOOL isLiked))completion;
@@ -53,8 +50,6 @@ FOUNDATION_EXPORT NSNotificationName const SCLibraryDidChangeNotification;
 - (void)toggleFavoritePlaylist:(SCPlaylistModel *)playlist completion:(nullable void (^)(BOOL isFavorited))completion;
 /// 切换收藏专辑状态
 - (void)toggleFavoriteAlbum:(SCAlbumModel *)album completion:(nullable void (^)(BOOL isFavorited))completion;
-/// 切换订阅播客/有声书状态
-- (void)toggleFavoriteRadio:(SCRadioModel *)radio completion:(nullable void (^)(BOOL isFavorited))completion;
 
 /// 异步获取当前用户喜欢的全部歌曲完整模型列表（先查收藏 ID 再反查全局歌曲表）
 - (void)fetchLikedSongsWithCompletion:(void (^)(NSArray<SCSongModel *> *songs))completion;

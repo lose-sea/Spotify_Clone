@@ -24,9 +24,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// @note 使用 copy 修饰 Block 属性：ARC 下栈区 Block 需拷贝至堆区，避免作用域结束后悬垂失效；nullable 表示可不设置
 @property (nonatomic, copy, nullable) dispatch_block_t onAvatarTap;
 
-/// 供外部入口（如音乐库「添加播客」）直接切换首页顶部筛选频道（0:全部 1:音乐 2:关注中 3:播客 4:有声书）
-- (void)selectFilterIndex:(NSInteger)index;
-
 @end
 
 NS_ASSUME_NONNULL_END
