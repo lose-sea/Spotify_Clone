@@ -40,9 +40,20 @@
 #pragma mark - UINavigationControllerDelegate
 
 - (void)navigationController:(UINavigationController *)navigationController
+      willShowViewController:(UIViewController *)viewController
+                    animated:(BOOL)animated {
+    if (self.onTopViewControllerChange) {
+        self.onTopViewControllerChange(viewController);
+    }
+}
+
+- (void)navigationController:(UINavigationController *)navigationController
        didShowViewController:(UIViewController *)viewController
                     animated:(BOOL)animated {
     self.isTransitioning = NO;
+    if (self.onTopViewControllerChange) {
+        self.onTopViewControllerChange(viewController);
+    }
 }
 
 #pragma mark - UIGestureRecognizerDelegate

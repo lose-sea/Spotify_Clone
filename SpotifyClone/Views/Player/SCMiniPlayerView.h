@@ -19,6 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 点击整条迷你播放器时展开完整播放器（copy 修饰保证堆区持有回调 Block）
 @property (nonatomic, copy, nullable) dispatch_block_t onExpandTap;
 
+/// 外部临时抑制显示（如在私聊页、一起听房间页隐藏迷你播放器；避免切歌/状态通知误将其重新显示）
+@property (nonatomic, assign) BOOL suppressed;
+
 /// 同步最新播放状态与歌曲（在初始化以及收到切歌、播放状态变化、曲库收藏变更通知时在主线程调用）
 - (void)syncWithPlayer;
 

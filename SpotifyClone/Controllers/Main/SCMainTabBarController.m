@@ -8,6 +8,8 @@
 
 #import "SCMainTabBarController.h"
 #import "../Social/SCSocialViewController.h"
+#import "../Social/SCChatViewController.h"
+#import "../Social/SCListenRoomViewController.h"
 #import "../../App/SCNavigationController.h"
 #import "../Home/SCHomeViewController.h"
 #import "../Search/SCSearchViewController.h"
@@ -17,7 +19,7 @@
 #import "../../Views/Player/SCMiniPlayerView.h"
 #import <Masonry/Masonry.h>
 
-@interface SCMainTabBarController ()
+@interface SCMainTabBarController () <UITabBarControllerDelegate>
 
 /// 全局常驻底部悬浮迷你播放器（位于 TabBar 正上方 6pt，不随子 Tab 切换销毁）
 @property (nonatomic, strong) SCMiniPlayerView *miniPlayerView;
@@ -28,9 +30,11 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.delegate = self;
     [self configureDarkTabBar];
     [self setupChildTabs];
     [self setupMiniPlayer];
+    [self updateMiniPlayerVisibility];
 }
 
 /// 配置深色不透明 TabBar 外观（iOS 15+ 需同时设置 standardAppearance 与 scrollEdgeAppearance）
@@ -87,6 +91,10 @@
     nav.tabBarItem = [[UITabBarItem alloc] initWithTitle:title
                                                    image:[UIImage systemImageNamed:icon]
                                            selectedImage:[UIImage systemImageNamed:selectedIcon]];
+    __weak typeof(self) weakSelf = self;
+    nav.onTopViewControllerChange = ^(__unused UIViewController * _Nullable topVC) {
+        [weakSelf updateMiniPlayerVisibility];
+    };
     return nav;
 }
 
@@ -108,6 +116,25 @@
         make.bottom.equalTo(self.tabBar.mas_top).offset(-6.0);
         make.height.mas_equalTo(SCMiniPlayerHeight);
     }];
+}
+
+- (void)setSelectedIndex:(NSUInteger)selectedIndex {
+    [super setSelectedIndex:selectedIndex];
+    [self updateMiniPlayerVisibility];
+}
+
+- (void)tabBarController:(UITabBarController *)tabBarController didSelectViewController:(UIViewController *)viewController {
+    [self updateMiniPlayerVisibility];
+}
+
+- (void)updateMiniPlayerVisibility {
+    UIViewController *selected = self.selectedViewController;
+    UIViewController *topVC = [selected isKindOfClass:[UINavigationController class]]
+        ? ((UINavigationController *)selected).topViewController
+        : selected;
+    BOOL shouldHide = [topVC isKindOfClass:[SCChatViewController class]] ||
+                      [topVC isKindOfClass:[SCListenRoomViewController class]];
+    self.miniPlayerView.suppressed = shouldHide;
 }
 
 /// 将指定二级页面推入当前正在激活的 Tab 导航栈中

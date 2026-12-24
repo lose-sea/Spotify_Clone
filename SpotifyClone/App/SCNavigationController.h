@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface SCNavigationController : UINavigationController
 
+/// 导航栈顶控制器即将或已经切换时回调（供 SCMainTabBarController 同步底部悬浮组件显隐）
+@property (nonatomic, copy, nullable) void (^onTopViewControllerChange)(UIViewController * _Nullable topVC);
+
 @end
 
 NS_ASSUME_NONNULL_END

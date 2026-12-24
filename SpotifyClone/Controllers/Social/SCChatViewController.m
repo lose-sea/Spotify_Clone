@@ -482,7 +482,7 @@
     }];
     [_inputBar mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.right.equalTo(self.view);
-        self.inputBottomConstraint = make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideBottom).offset(-(SCMiniPlayerHeight + 58.0));
+        self.inputBottomConstraint = make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideBottom);
         make.height.mas_equalTo(56.0);
     }];
     [plusBtn mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -554,8 +554,7 @@
     CGRect endFrame = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
     CGRect converted = [self.view convertRect:endFrame fromView:nil];
     CGFloat overlap = MAX(0, CGRectGetHeight(self.view.bounds) - CGRectGetMinY(converted) - self.view.safeAreaInsets.bottom);
-    CGFloat baseOffset = SCMiniPlayerHeight + 58.0;
-    self.inputBottomConstraint.mas_equalTo(-(MAX(baseOffset, overlap + 6.0)));
+    self.inputBottomConstraint.mas_equalTo(-overlap);
     [UIView animateWithDuration:0.25 animations:^{ [self.view layoutIfNeeded]; }];
 }
 

@@ -374,6 +374,7 @@
 @property (nonatomic, strong) UIView *chatInputBar;
 @property (nonatomic, strong) UITextField *chatField;
 @property (nonatomic, strong) MASConstraint *chatInputHeight;
+@property (nonatomic, strong) MASConstraint *chatInputBottomConstraint;
 @property (nonatomic, strong) NSTimer *uiTimer;
 @property (nonatomic, assign) BOOL isDraggingSlider;
 @end
@@ -388,6 +389,10 @@
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(refreshRoomUI) name:SCSocialRoomDidUpdateNotification object:nil];
     [nc addObserver:self selector:@selector(refreshChatUI) name:SCSocialRoomChatDidReceiveNotification object:nil];
+    [nc addObserver:self selector:@selector(handleKeyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
+    [nc addObserver:self selector:@selector(refreshRoomUI) name:SCPlayerTrackDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(refreshRoomUI) name:SCPlayerStateDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(updateProgressUI) name:SCPlayerProgressDidChangeNotification object:nil];
 
     __weak typeof(self) weakSelf = self;
     self.uiTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *t) {
@@ -528,6 +533,7 @@
     _tableView.backgroundColor = [UIColor clearColor];
     _tableView.separatorColor = [SCTheme separatorColor];
     _tableView.dataSource = self;
+    _tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     _tableView.estimatedRowHeight = 56.0;
     _tableView.rowHeight = UITableViewAutomaticDimension;
 
@@ -664,7 +670,7 @@
     }];
     [_chatInputBar mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.right.equalTo(self.view);
-        make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideBottom).offset(-(SCMiniPlayerHeight + 58.0));
+        self.chatInputBottomConstraint = make.bottom.equalTo(self.view.mas_safeAreaLayoutGuideBottom);
         self.chatInputHeight = make.height.mas_equalTo(0);
     }];
     [sendBtn mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -772,6 +778,14 @@
     }
     self.elapsedLabel.text = [self formatTime:cur];
     self.totalLabel.text = [self formatTime:dur];
+}
+
+- (void)handleKeyboard:(NSNotification *)note {
+    CGRect endFrame = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    CGRect converted = [self.view convertRect:endFrame fromView:nil];
+    CGFloat overlap = MAX(0, CGRectGetHeight(self.view.bounds) - CGRectGetMinY(converted) - self.view.safeAreaInsets.bottom);
+    self.chatInputBottomConstraint.mas_equalTo(-overlap);
+    [UIView animateWithDuration:0.25 animations:^{ [self.view layoutIfNeeded]; }];
 }
 
 - (NSString *)formatTime:(NSTimeInterval)sec {

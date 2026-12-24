@@ -148,11 +148,22 @@
 
 #pragma mark - Sync & Notifications
 
+- (void)setSuppressed:(BOOL)suppressed {
+    if (_suppressed == suppressed) return;
+    _suppressed = suppressed;
+    [self updateVisibility];
+}
+
+- (void)updateVisibility {
+    BOOL hasSong = ([SCMusicPlayerManager sharedManager].currentSong != nil);
+    self.hidden = self.suppressed || !hasSong;
+}
+
 /// 从 SCMusicPlayerManager 与 SCLibraryManager 拉取最新状态刷新 UI（主线程调用）
 - (void)syncWithPlayer {
     SCMusicPlayerManager *pm = [SCMusicPlayerManager sharedManager];
     SCSongModel *song = pm.currentSong;
-    self.hidden = (song == nil);
+    [self updateVisibility];
     if (!song) return;
 
     self.titleLabel.text = song.name;
