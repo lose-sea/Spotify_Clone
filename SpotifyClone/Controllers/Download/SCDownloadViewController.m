@@ -5,17 +5,149 @@
 //  架构层级：MVC - Controller 层（下载管理与离线播放控制器）。
 //  核心职责：
 //  1. 异步从 SCDownloadManager（底层由 WCDB 持久化并按 userId 隔离）加载当前用户的下载任务与已完成离线曲目。
-//  2. 监听 SCDownloadDidUpdateNotification 广播，实时刷新进度百分比、状态色值及文件大小。
-//  3. 响应单元格点击状态机：已完成 -> 构造 SCSongModel 直接走本地沙盒文件秒播；下载中 -> 暂停；暂停/失败 -> 继续或重试。
+//  2. 监听 SCDownloadDidUpdateNotification、SCLibraryDidChangeNotification 与 SCPlayerTrackDidChangeNotification 广播，实时同步下载状态、收藏爱心与在播高亮。
+//  3. 响应单元格点击状态机：已完成 -> 与普通歌曲列表一致展示封面、艺人及爱心收藏按钮，点击按已完成列表连续播放；下载中 -> 暂停；暂停/失败 -> 继续或重试。
 //  4. 支持左滑删除离线记录及对应沙盒音频文件，释放本地存储空间。
 //
 
 #import "SCDownloadViewController.h"
 #import "../../Utils/SCTheme.h"
+#import "../../Utils/SCURLHelper.h"
 #import "../../Utils/SCToast.h"
 #import "../../Managers/SCDownloadManager.h"
 #import "../../Managers/SCMusicPlayerManager.h"
+#import "../../Managers/SCLibraryManager.h"
 #import <Masonry/Masonry.h>
+#import <SDWebImage/SDWebImage.h>
+
+static NSString * const kSCDownloadSongCellID = @"SCDownloadSongCell";
+
+#pragma mark - SCDownloadSongCell
+
+/// 下载内容页专用歌曲行：视觉与普通歌曲列表保持一致（48pt 封面、歌名、艺人、右侧爱心收藏按钮）。
+@interface SCDownloadSongCell : UITableViewCell
+/// 左侧 48pt 正方形歌曲封面。
+@property (nonatomic, strong) UIImageView *coverView;
+/// 歌名标签（当前在播时带「♫」前缀并高亮品牌绿）。
+@property (nonatomic, strong) UILabel *titleLabel;
+/// 副标题标签（已完成仅显示艺人；未完成保留简洁下载状态）。
+@property (nonatomic, strong) UILabel *subtitleLabel;
+/// 右侧喜欢/取消喜欢爱心按钮。
+@property (nonatomic, strong) UIButton *likeButton;
+/// 点击爱心按钮时触发的回调（copy 修饰保证堆区持有）。
+@property (nonatomic, copy, nullable) dispatch_block_t onLikeTap;
+
+- (void)configureWithDownload:(SCDownloadModel *)model
+             isCurrentPlaying:(BOOL)isCurrentPlaying
+                      isLiked:(BOOL)isLiked;
+@end
+
+@implementation SCDownloadSongCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.contentView.backgroundColor = [UIColor clearColor];
+        UIView *selBg = [[UIView alloc] init];
+        selBg.backgroundColor = [SCTheme cardColor];
+        self.selectedBackgroundView = selBg;
+
+        _coverView = [[UIImageView alloc] init];
+        _coverView.contentMode = UIViewContentModeScaleAspectFill;
+        _coverView.layer.cornerRadius = SCCornerRadiusSmall;
+        _coverView.clipsToBounds = YES;
+        _coverView.backgroundColor = [SCTheme cardColor];
+        _coverView.tintColor = [SCTheme textMutedColor];
+
+        _titleLabel = [[UILabel alloc] init];
+        _titleLabel.font = [SCTheme bodyBoldFont];
+        _titleLabel.textColor = [SCTheme textPrimaryColor];
+
+        _subtitleLabel = [[UILabel alloc] init];
+        _subtitleLabel.font = [SCTheme subheadlineFont];
+        _subtitleLabel.textColor = [SCTheme textSecondaryColor];
+
+        _likeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_likeButton addTarget:self action:@selector(handleLikeTapped) forControlEvents:UIControlEventTouchUpInside];
+
+        [self.contentView addSubview:_coverView];
+        [self.contentView addSubview:_titleLabel];
+        [self.contentView addSubview:_subtitleLabel];
+        [self.contentView addSubview:_likeButton];
+
+        // 【Masonry 纪律】：全部约束仅在此创建一次，复用阶段不再重复添加。
+        [_coverView mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(self.contentView).offset(SCMarginHorizontal);
+            make.centerY.equalTo(self.contentView);
+            make.size.mas_equalTo(CGSizeMake(48.0, 48.0));
+        }];
+        [_likeButton mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.right.equalTo(self.contentView).offset(-8.0);
+            make.centerY.equalTo(self.contentView);
+            make.size.mas_equalTo(CGSizeMake(44.0, 44.0));
+        }];
+        [_titleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(_coverView.mas_right).offset(12.0);
+            make.right.equalTo(_likeButton.mas_left).offset(-6.0);
+            make.bottom.equalTo(self.contentView.mas_centerY).offset(-1.0);
+        }];
+        [_subtitleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.right.equalTo(_titleLabel);
+            make.top.equalTo(self.contentView.mas_centerY).offset(2.0);
+        }];
+    }
+    return self;
+}
+
+- (void)configureWithDownload:(SCDownloadModel *)model
+             isCurrentPlaying:(BOOL)isCurrentPlaying
+                      isLiked:(BOOL)isLiked {
+    NSString *songName = model.songName ?: @"";
+    self.titleLabel.text = isCurrentPlaying ? [NSString stringWithFormat:@"♫ %@", songName] : songName;
+    self.titleLabel.textColor = isCurrentPlaying ? [SCTheme brandGreenColor] : [SCTheme textPrimaryColor];
+
+    NSString *artist = model.artistName ?: @"";
+    UIColor *subtitleColor = [SCTheme textSecondaryColor];
+    NSString *statusSuffix = nil;
+    if (model.status == SCDownloadStatusDownloading) {
+        statusSuffix = [NSString stringWithFormat:@"下载中 %.0f%%", model.progress * 100.0];
+        subtitleColor = [SCTheme brandGreenColor];
+    } else if (model.status == SCDownloadStatusPaused) {
+        statusSuffix = [NSString stringWithFormat:@"已暂停 %.0f%%", model.progress * 100.0];
+    } else if (model.status == SCDownloadStatusPending) {
+        statusSuffix = @"等待下载";
+    } else if (model.status == SCDownloadStatusFailed) {
+        statusSuffix = @"下载失败（点击重试）";
+        subtitleColor = [SCTheme errorColor];
+    }
+
+    if (statusSuffix.length > 0) {
+        self.subtitleLabel.text = (artist.length > 0)
+            ? [NSString stringWithFormat:@"%@ · %@", artist, statusSuffix]
+            : statusSuffix;
+    } else {
+        // 已完成下载：与普通歌曲一样仅显示艺人，不附带离线说明文案。
+        self.subtitleLabel.text = artist;
+    }
+    self.subtitleLabel.textColor = subtitleColor;
+
+    NSURL *coverURL = [SCURLHelper imageURLWithString:model.coverURL size:160];
+    [self.coverView sd_setImageWithURL:coverURL placeholderImage:[UIImage systemImageNamed:@"music.note"]];
+
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightMedium];
+    NSString *heartName = isLiked ? @"heart.fill" : @"heart";
+    [self.likeButton setImage:[UIImage systemImageNamed:heartName withConfiguration:cfg] forState:UIControlStateNormal];
+    self.likeButton.tintColor = isLiked ? [SCTheme brandGreenColor] : [SCTheme textSecondaryColor];
+}
+
+- (void)handleLikeTapped {
+    if (self.onLikeTap) self.onLikeTap();
+}
+
+@end
+
+#pragma mark - SCDownloadViewController
 
 @interface SCDownloadViewController () <UITableViewDataSource, UITableViewDelegate>
 /// 离线下载记录列表。
@@ -36,8 +168,12 @@
     self.items = @[];
     [self setupUI];
     [self loadDownloads];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     // 监听下载进度、状态变化及删除通知，驱动列表数据自动同步刷新。
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(loadDownloads) name:SCDownloadDidUpdateNotification object:nil];
+    [nc addObserver:self selector:@selector(loadDownloads) name:SCDownloadDidUpdateNotification object:nil];
+    // 监听收藏与切歌通知，保持爱心图标与在播高亮状态同步。
+    [nc addObserver:self selector:@selector(handleStateDidChange) name:SCLibraryDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(handleStateDidChange) name:SCPlayerTrackDidChangeNotification object:nil];
 }
 
 /// 控制器释放前注销通知监听，防止野指针崩溃。
@@ -60,9 +196,10 @@
     _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _tableView.backgroundColor = [UIColor clearColor];
     _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
-    _tableView.rowHeight = 72.0;
+    _tableView.rowHeight = 64.0;
     _tableView.dataSource = self;
     _tableView.delegate = self;
+    [_tableView registerClass:[SCDownloadSongCell class] forCellReuseIdentifier:kSCDownloadSongCellID];
     // 底部额外留出 SCMiniPlayerHeight + 24pt 内边距，避免列表最末行被全局迷你播放条遮挡。
     _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 24.0, 0);
 
@@ -110,6 +247,21 @@
     }];
 }
 
+/// 喜欢状态或当前播放曲目变更时仅刷新可见状态，无需重复查库。
+- (void)handleStateDidChange {
+    [self.tableView reloadData];
+}
+
+/// 将下载记录转换为播放器与收藏系统通用的 SCSongModel。
+- (SCSongModel *)songModelFromDownload:(SCDownloadModel *)m {
+    SCSongModel *song = [[SCSongModel alloc] init];
+    song.songId = m.songId;
+    song.name = m.songName;
+    song.artistName = m.artistName;
+    song.coverURL = m.coverURL;
+    return song;
+}
+
 /// 返回上一级页面。
 - (void)handleBack { [self.navigationController popViewControllerAnimated:YES]; }
 
@@ -118,50 +270,38 @@
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.items.count; }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"DLCell"];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"DLCell"];
-        cell.backgroundColor = [UIColor clearColor];
-        cell.textLabel.textColor = [SCTheme textPrimaryColor];
-        cell.textLabel.font = [SCTheme bodyBoldFont];
-        cell.detailTextLabel.font = [SCTheme captionFont];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    }
+    SCDownloadSongCell *cell = [tableView dequeueReusableCellWithIdentifier:kSCDownloadSongCellID forIndexPath:indexPath];
     SCDownloadModel *m = self.items[indexPath.row];
-    cell.textLabel.text = m.songName;
+    NSString *currentSongId = [SCMusicPlayerManager sharedManager].currentSong.songId;
+    BOOL isCurrentPlaying = (currentSongId.length > 0 && [currentSongId isEqualToString:m.songId]);
+    BOOL isLiked = [[SCLibraryManager sharedManager] isSongLiked:m.songId];
+    [cell configureWithDownload:m isCurrentPlaying:isCurrentPlaying isLiked:isLiked];
 
-    // 根据 SCDownloadStatus 四种状态（下载中/已暂停/已完成/失败）映射差异化的文案与主题状态色。
-    NSString *statusText = @"等待中";
-    UIColor *statusColor = [SCTheme textSecondaryColor];
-    if (m.status == SCDownloadStatusDownloading) {
-        statusText = [NSString stringWithFormat:@"下载中 %.0f%%（点击暂停）", m.progress * 100.0];
-        statusColor = [SCTheme brandGreenColor];
-    } else if (m.status == SCDownloadStatusPaused) {
-        statusText = [NSString stringWithFormat:@"已暂停 %.0f%%（点击继续）", m.progress * 100.0];
-    } else if (m.status == SCDownloadStatusCompleted) {
-        double mb = m.fileSize / (1024.0 * 1024.0);
-        statusText = [NSString stringWithFormat:@"↓ 已下载 %.1f MB · 点击离线播放", mb];
-        statusColor = [SCTheme brandGreenColor];
-    } else if (m.status == SCDownloadStatusFailed) {
-        statusText = @"下载失败（点击重试）";
-        statusColor = [SCTheme errorColor];
-    }
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", m.artistName, statusText];
-    cell.detailTextLabel.textColor = statusColor;
+    SCSongModel *song = [self songModelFromDownload:m];
+    cell.onLikeTap = ^{
+        [[SCLibraryManager sharedManager] toggleLikeSong:song completion:^(BOOL liked) {
+            [SCToast showMessage:liked ? @"已加入「我喜欢的歌曲」" : @"已取消喜欢"];
+        }];
+    };
     return cell;
 }
 
-/// 点击单元格按下载状态分流：已完成则触发本地离线播放；下载中则暂停；其余状态则恢复或重试下载。
+/// 点击单元格按下载状态分流：已完成则按已完成队列连续离线播放；下载中则暂停；其余状态则恢复或重试下载。
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
     SCDownloadModel *m = self.items[indexPath.row];
     if (m.status == SCDownloadStatusCompleted) {
-        // 将离线记录还原为 SCSongModel 交由播放器播放；SCMusicPlayerManager 会优先命中本地沙盒音频 URL，无需联网。
-        SCSongModel *song = [[SCSongModel alloc] init];
-        song.songId = m.songId;
-        song.name = m.songName;
-        song.artistName = m.artistName;
-        song.coverURL = m.coverURL;
-        [[SCMusicPlayerManager sharedManager] playSong:song];
+        NSMutableArray<SCSongModel *> *completedSongs = [NSMutableArray array];
+        NSInteger targetIndex = 0;
+        for (SCDownloadModel *item in self.items) {
+            if (item.status == SCDownloadStatusCompleted) {
+                if ([item.songId isEqualToString:m.songId]) {
+                    targetIndex = (NSInteger)completedSongs.count;
+                }
+                [completedSongs addObject:[self songModelFromDownload:item]];
+            }
+        }
+        [[SCMusicPlayerManager sharedManager] playSongs:completedSongs startIndex:targetIndex];
     } else if (m.status == SCDownloadStatusDownloading) {
         [[SCDownloadManager sharedManager] pauseDownloadForSongId:m.songId];
     } else {

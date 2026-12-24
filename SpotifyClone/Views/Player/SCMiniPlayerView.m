@@ -20,7 +20,7 @@
 @property (nonatomic, strong) UIImageView *coverView;
 /// 当前播放歌曲名称
 @property (nonatomic, strong) UILabel *titleLabel;
-/// 歌手名（若为离线文件或 VIP 试听版会附带绿色状态后缀）
+/// 歌手名（VIP 试听版会附带绿色状态后缀）
 @property (nonatomic, strong) UILabel *subtitleLabel;
 /// 喜欢/取消喜欢快捷按钮
 @property (nonatomic, strong) UIButton *likeButton;
@@ -167,11 +167,8 @@
     if (!song) return;
 
     self.titleLabel.text = song.name;
-    // 根据播放源（沙盒离线音频 / VIP 30 秒试听版 / 普通在线流）区分副标题文案与高亮颜色
-    if (pm.isPlayingOfflineFile) {
-        self.subtitleLabel.text = [NSString stringWithFormat:@"%@ · 离线音频", song.artistName];
-        self.subtitleLabel.textColor = [SCTheme brandGreenColor];
-    } else if (song.isTrial) {
+    // 仅 VIP 试听版标注绿色后缀；离线播放与普通在线歌曲展示一致。
+    if (song.isTrial) {
         self.subtitleLabel.text = [NSString stringWithFormat:@"%@ · VIP 试听版", song.artistName];
         self.subtitleLabel.textColor = [SCTheme brandGreenColor];
     } else {
