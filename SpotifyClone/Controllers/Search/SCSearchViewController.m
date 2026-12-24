@@ -803,7 +803,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         [b setTitle:t[@"title"] forState:UIControlStateNormal];
         b.titleLabel.font = [SCTheme subheadlineBoldFont];
         b.layer.cornerRadius = 16.0;
-        b.contentEdgeInsets = UIEdgeInsetsMake(0, 13.0, 0, 13.0);
+        b.contentEdgeInsets = UIEdgeInsetsMake(0, 16.0, 0, 16.0);
         [b addTarget:self action:@selector(handleTypeChipTap:) forControlEvents:UIControlEventTouchUpInside];
         [b mas_makeConstraints:^(MASConstraintMaker *make) { make.height.mas_equalTo(32.0); }];
         [_chipStack addArrangedSubview:b];
