@@ -7,6 +7,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从相册选择并编辑你的个人头像</string>
 	<key>SCAPIBaseURL</key>
 	<string>$(SC_API_BASE_URL)</string>
 	<key>UIApplicationSceneManifest</key>

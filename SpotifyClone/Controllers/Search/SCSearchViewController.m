@@ -533,11 +533,9 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     }
 }
 
-/// 刷新左上角用户头像文字与背景色（游客模式为棕褐色，正式账号为蓝色）
+/// 刷新左上角用户头像（自定义头像或默认首字母）
 - (void)refreshAvatar {
-    SCUserModel *u = [SCUserManager sharedManager].currentUser;
-    [self.avatarButton setTitle:(u ? [u avatarInitial] : @"G") forState:UIControlStateNormal];
-    self.avatarButton.backgroundColor = u.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+    [SCUserManager applyCurrentAvatarToButton:self.avatarButton fallbackBackgroundColor:nil];
 }
 
 /// 异步拉取首页推荐流，提取真实封面 URL 注入浏览态分类卡的装饰封面池

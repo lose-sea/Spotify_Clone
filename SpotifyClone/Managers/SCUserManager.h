@@ -14,6 +14,7 @@
 //
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import "../Models/SCUserModel.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -73,6 +74,17 @@ FOUNDATION_EXPORT NSString *const SCDemoUserId;
 
 /// 修改当前用户昵称并写回 WCDB，成功后派发 SCUserDidChangeNotification 刷新 UI
 - (void)updateNickname:(NSString *)nickname completion:(nullable void (^)(BOOL ok))completion;
+
+/// 读取当前登录用户的自定义头像（按 userId 隔离保存在沙盒 Documents/Avatars/<safeUserId>.jpg，未设置返回 nil）
+- (nullable UIImage *)currentUserAvatarImage;
+
+/// 保存或清除（传 nil 恢复默认字母头像）当前用户的自定义头像，完成后在主线程派发 SCUserDidChangeNotification
+- (void)updateCurrentUserAvatarImage:(nullable UIImage *)image
+                          completion:(nullable void (^)(BOOL ok))completion;
+
+/// 统一将当前用户头像（自定义图片或默认字母+背景色）应用到圆形头像 UIButton（避免 UIButtonTypeSystem 模板着色问题）
++ (void)applyCurrentAvatarToButton:(UIButton *)button
+           fallbackBackgroundColor:(nullable UIColor *)fallbackColor;
 
 /// 退出登录（仅清除内存态与 NSUserDefaults 登录标识，绝不删除本地正式账号或游客的 WCDB 数据）
 - (void)logout;

@@ -23,6 +23,8 @@
 
 /// 顶部个人资料卡片中的圆形首字母头像标签
 @property (nonatomic, strong) UILabel *avatarLabel;
+/// 顶部个人资料卡片中的自定义头像图片视图
+@property (nonatomic, strong) UIImageView *avatarImageView;
 /// 用户昵称标签
 @property (nonatomic, strong) UILabel *nameLabel;
 /// 身份/个人资料副标题标签（区分游客与正式账号文案）
@@ -125,6 +127,13 @@
     _avatarLabel.layer.cornerRadius = 24.0;
     _avatarLabel.clipsToBounds = YES;
 
+    _avatarImageView = [[UIImageView alloc] init];
+    _avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
+    _avatarImageView.layer.cornerRadius = 24.0;
+    _avatarImageView.clipsToBounds = YES;
+    _avatarImageView.hidden = YES;
+    _avatarImageView.userInteractionEnabled = NO;
+
     _nameLabel = [[UILabel alloc] init];
     _nameLabel.font = [SCTheme sectionTitleFont];
     _nameLabel.textColor = [SCTheme textPrimaryColor];
@@ -134,6 +143,7 @@
     _roleLabel.textColor = [SCTheme textSecondaryColor];
 
     [profileRow addSubview:_avatarLabel];
+    [profileRow addSubview:_avatarImageView];
     [profileRow addSubview:_nameLabel];
     [profileRow addSubview:_roleLabel];
 
@@ -170,6 +180,9 @@
         make.left.equalTo(profileRow).offset(14.0);
         make.centerY.equalTo(profileRow);
         make.size.mas_equalTo(CGSizeMake(48.0, 48.0));
+    }];
+    [_avatarImageView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(_avatarLabel);
     }];
     [_nameLabel mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.equalTo(_avatarLabel.mas_right).offset(12.0);
@@ -356,14 +369,25 @@
     return row;
 }
 
-/// 读取 SCUserManager 当前用户并刷新头像文字、区分色及昵称/身份文案
+/// 读取 SCUserManager 当前用户并刷新头像（自定义图片或首字母+区分色）及昵称/身份文案
 - (void)refreshUserInfo {
-    SCUserModel *user = [SCUserManager sharedManager].currentUser;
-    NSString *initial = user ? [user avatarInitial] : @"G";
-    self.avatarLabel.text = initial;
-    // 游客使用暖棕色调头像，正式登录用户使用品牌蓝头像，便于用户一眼识别当前身份
-    UIColor *avatarColor = user.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
-    self.avatarLabel.backgroundColor = avatarColor;
+    SCUserManager *um = [SCUserManager sharedManager];
+    SCUserModel *user = um.currentUser;
+    UIImage *avatarImg = [um currentUserAvatarImage];
+    if (avatarImg) {
+        self.avatarImageView.image = avatarImg;
+        self.avatarImageView.hidden = NO;
+        self.avatarLabel.hidden = YES;
+    } else {
+        self.avatarImageView.image = nil;
+        self.avatarImageView.hidden = YES;
+        self.avatarLabel.hidden = NO;
+        NSString *initial = user ? [user avatarInitial] : @"G";
+        self.avatarLabel.text = initial;
+        // 游客使用暖棕色调头像，正式登录用户使用品牌蓝头像，便于用户一眼识别当前身份
+        UIColor *avatarColor = user.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+        self.avatarLabel.backgroundColor = avatarColor;
+    }
     self.nameLabel.text = user.nickname.length > 0 ? user.nickname : @"游客 (Guest)";
     self.roleLabel.text = user.isGuest ? @"游客身份 · 查看个人资料" : @"查看个人资料";
 }

@@ -286,7 +286,7 @@
 - (void)refreshUI {
     SCUserModel *localUser = [SCUserManager sharedManager].currentUser;
     SCSocialManager *sm = [SCSocialManager sharedManager];
-    [self.avatar setTitle:localUser.avatarInitial ?: @"G" forState:UIControlStateNormal];
+    [SCUserManager applyCurrentAvatarToButton:self.avatar fallbackBackgroundColor:[SCTheme brandGreenColor]];
 
     BOOL connected = sm.isCloudSessionActive;
     BOOL wsLive = sm.isRealtimeConnected;

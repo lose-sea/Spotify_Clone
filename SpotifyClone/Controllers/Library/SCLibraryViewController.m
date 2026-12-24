@@ -112,11 +112,9 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
 /// 销毁时移除全部通知监听，防止野指针或无效回调
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 
-/// 根据当前账号（游客 / 正式用户）更新左上角头像字母与区分色
+/// 根据当前账号（自定义头像 / 游客 / 正式用户）更新左上角头像
 - (void)refreshAvatar {
-    SCUserModel *u = [SCUserManager sharedManager].currentUser;
-    [self.avatarButton setTitle:(u ? [u avatarInitial] : @"G") forState:UIControlStateNormal];
-    self.avatarButton.backgroundColor = u.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+    [SCUserManager applyCurrentAvatarToButton:self.avatarButton fallbackBackgroundColor:nil];
 }
 
 /// 搭建三段式固定顶栏：1) 头像与操作按钮栏  2) 筛选 Chip 滚动栏  3) 分割线与排序/视图切换栏

@@ -11,6 +11,7 @@
 //
 
 #import "SCSecondaryPages.h"
+#import "SCAvatarMediaViewControllers.h"
 #import "../Detail/SCPlaylistDetailViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCURLHelper.h"
@@ -24,6 +25,7 @@
 #import "../../Views/Common/SCSongTableViewCell.h"
 #import <Masonry/Masonry.h>
 #import <SDWebImage/SDWebImage.h>
+#import <PhotosUI/PhotosUI.h>
 
 #pragma mark - SCRecentPlayViewController
 
@@ -254,14 +256,17 @@
 
 #pragma mark - SCProfileViewController（1:1 对照实机个人资料截图）
 
-@interface SCProfileViewController () <UITableViewDataSource, UITableViewDelegate>
 
-/// 主体列表，顶部挂载自定义渐变个人资料卡作为 tableHeaderView，下方展示当前用户的自建歌单。
+/// 主体列表，顶部挂载自定义渐变个人资料卡作为 tableHeaderView，下方固定展示「我的喜欢」「我的下载」及自建歌单。
 @property (nonatomic, strong) UITableView *tableView;
-/// 个人资料头部的垂直渐变层，正式账号呈蓝色渐变，游客模式呈暖棕色渐变，底部融合至 #121212。
+/// 个人资料头部的垂直渐变层，正式账号呈蓝色渐变，游客模式呈暖棕色渐变（自定义头像时动态提取主色），底部融合至 #121212。
 @property (nonatomic, strong) CAGradientLayer *headerGradientLayer;
-/// 112x112 圆形首字母头像标签。
+/// 可点击的 112x112 圆形头像容器（点击弹出查看/更换菜单）。
+@property (nonatomic, strong) UIControl *avatarContainer;
+/// 112x112 圆形首字母头像标签（未设置自定义头像时显示）。
 @property (nonatomic, strong) UILabel *avatarLabel;
+/// 112x112 圆形自定义头像图片视图（设置自定义头像时显示）。
+@property (nonatomic, strong) UIImageView *avatarImageView;
 /// 用户昵称标签（最多两行）。
 @property (nonatomic, strong) UILabel *nameLabel;
 /// 粉丝与关注统计富文本标签（格式：`0 位粉丝 · N 关注`）。
@@ -388,14 +393,38 @@
     _headerGradientLayer.endPoint = CGPointMake(0.5, 1.0);
     [header.layer addSublayer:_headerGradientLayer];
 
-    // 2. 左侧 112x112 大圆头像 + 右侧粗体用户名 & 粉丝/关注数
+    // 2. 左侧可点击 112x112 大圆头像（支持自定义图片或默认字母）+ 右下角相机徽章 + 右侧粗体用户名 & 粉丝/关注数
+    _avatarContainer = [[UIControl alloc] init];
+    _avatarContainer.layer.cornerRadius = 56.0;
+    _avatarContainer.clipsToBounds = YES;
+    [_avatarContainer addTarget:self action:@selector(handleAvatarTap) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:_avatarContainer];
+
     _avatarLabel = [[UILabel alloc] init];
     _avatarLabel.font = [UIFont systemFontOfSize:56.0 weight:UIFontWeightHeavy];
     _avatarLabel.textColor = [SCTheme pureBlackColor];
     _avatarLabel.textAlignment = NSTextAlignmentCenter;
-    _avatarLabel.layer.cornerRadius = 56.0;
-    _avatarLabel.clipsToBounds = YES;
-    [header addSubview:_avatarLabel];
+    _avatarLabel.userInteractionEnabled = NO;
+    [_avatarContainer addSubview:_avatarLabel];
+
+    _avatarImageView = [[UIImageView alloc] init];
+    _avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
+    _avatarImageView.clipsToBounds = YES;
+    _avatarImageView.hidden = YES;
+    _avatarImageView.userInteractionEnabled = NO;
+    [_avatarContainer addSubview:_avatarImageView];
+
+    UIView *cameraBadge = [[UIView alloc] init];
+    cameraBadge.backgroundColor = [SCTheme cardColor];
+    cameraBadge.layer.cornerRadius = 14.0;
+    cameraBadge.layer.borderWidth = 2.0;
+    cameraBadge.layer.borderColor = [SCTheme backgroundColor].CGColor;
+    cameraBadge.userInteractionEnabled = NO;
+    UIImageSymbolConfiguration *camCfg = [UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightSemibold];
+    UIImageView *camIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"camera.fill" withConfiguration:camCfg]];
+    camIcon.tintColor = [SCTheme textPrimaryColor];
+    [cameraBadge addSubview:camIcon];
+    [header addSubview:cameraBadge];
 
     _nameLabel = [[UILabel alloc] init];
     _nameLabel.font = [UIFont systemFontOfSize:26.0 weight:UIFontWeightBold];
@@ -435,39 +464,42 @@
     [moreBtn addTarget:self action:@selector(handleMoreActions) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:moreBtn];
 
-    // 4. 「歌单」标题 + 右侧「✎ 管理」按钮
+    // 4. 「歌单」标题 + 右侧「+ 创建歌单」按钮
     UILabel *sectionTitle = [[UILabel alloc] init];
     sectionTitle.text = @"歌单";
     sectionTitle.font = [UIFont systemFontOfSize:20.0 weight:UIFontWeightBold];
     sectionTitle.textColor = [SCTheme textPrimaryColor];
     [header addSubview:sectionTitle];
 
-    UIButton *manageBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIImageSymbolConfiguration *penCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightMedium];
-    [manageBtn setImage:[UIImage systemImageNamed:@"pencil" withConfiguration:penCfg] forState:UIControlStateNormal];
-    [manageBtn setTitle:@"  管理" forState:UIControlStateNormal];
-    manageBtn.tintColor = [SCTheme textPrimaryColor];
-    [manageBtn setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
-    manageBtn.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
-    [manageBtn addTarget:self action:@selector(handleManagePlaylists) forControlEvents:UIControlEventTouchUpInside];
-    [header addSubview:manageBtn];
-
-    [_avatarLabel mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(header).offset(safeTop + 52.0);
         make.left.equalTo(header).offset(SCMarginHorizontal);
         make.size.mas_equalTo(CGSizeMake(112.0, 112.0));
     }];
+    [_avatarLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(_avatarContainer);
+    }];
+    [_avatarImageView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.edges.equalTo(_avatarContainer);
+    }];
+    [cameraBadge mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.right.equalTo(_avatarContainer).offset(-2.0);
+        make.bottom.equalTo(_avatarContainer).offset(-2.0);
+        make.size.mas_equalTo(CGSizeMake(28.0, 28.0));
+    }];
+    [camIcon mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.center.equalTo(cameraBadge);
+    }];
     [_nameLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(_avatarLabel.mas_right).offset(16.0);
+        make.left.equalTo(_avatarContainer.mas_right).offset(16.0);
         make.right.equalTo(header).offset(-SCMarginHorizontal);
-        make.bottom.equalTo(_avatarLabel.mas_centerY).offset(-2.0);
+        make.bottom.equalTo(_avatarContainer.mas_centerY).offset(-2.0);
     }];
     [_followStatsLabel mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.right.equalTo(_nameLabel);
-        make.top.equalTo(_avatarLabel.mas_centerY).offset(6.0);
+        make.top.equalTo(_avatarContainer.mas_centerY).offset(6.0);
     }];
     [editBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(_avatarLabel.mas_bottom).offset(20.0);
+        make.top.equalTo(_avatarContainer.mas_bottom).offset(20.0);
         make.left.equalTo(header).offset(SCMarginHorizontal);
         make.height.mas_equalTo(34.0);
     }];
@@ -505,8 +537,21 @@
     UIColor *topGrad  = isGuest ? [SCTheme colorWithHex:0x6B3D25 alpha:1.0] : [SCTheme colorWithHex:0x3C6DA8 alpha:1.0];
     UIColor *midGrad  = isGuest ? [SCTheme colorWithHex:0x331E14 alpha:1.0] : [SCTheme colorWithHex:0x1E334D alpha:1.0];
 
-    self.avatarLabel.text = u ? [u avatarInitial] : @"G";
-    self.avatarLabel.backgroundColor = avatarBg;
+    UIImage *avatarImg = [[SCUserManager sharedManager] currentUserAvatarImage];
+    if (avatarImg) {
+        self.avatarImageView.image = avatarImg;
+        self.avatarImageView.hidden = NO;
+        self.avatarLabel.hidden = YES;
+        topGrad = [SCTheme dominantDarkTintFromImage:avatarImg fallback:topGrad];
+        midGrad = [topGrad colorWithAlphaComponent:0.55];
+    } else {
+        self.avatarImageView.image = nil;
+        self.avatarImageView.hidden = YES;
+        self.avatarLabel.hidden = NO;
+        self.avatarLabel.text = u ? [u avatarInitial] : @"G";
+        self.avatarLabel.backgroundColor = avatarBg;
+    }
+
     self.nameLabel.text = u.nickname.length > 0 ? u.nickname : @"游客";
     self.headerGradientLayer.colors = @[
         (id)topGrad.CGColor,
@@ -583,13 +628,107 @@
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-/// 弹出底部 ActionSheet（编辑个人资料 / 系统分享个人资料主页）。
+/// 点击头像：弹出深色菜单，支持查看高清头像、从相册选择并编辑更换头像、以及恢复默认头像。
+- (void)handleAvatarTap {
+    SCUserManager *um = [SCUserManager sharedManager];
+    SCUserModel *u = um.currentUser;
+    UIImage *avatarImg = [um currentUserAvatarImage];
+    UIColor *fallbackColor = u.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+    NSString *initial = u ? [u avatarInitial] : @"G";
+
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"个人头像" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"查看头像" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
+        SCAvatarPreviewViewController *preview = [[SCAvatarPreviewViewController alloc] initWithAvatarImage:avatarImg
+                                                                                          fallbackInitial:initial
+                                                                                            fallbackColor:fallbackColor];
+        preview.onChangeAvatarTap = ^{
+            [weakSelf openPhotoLibraryPicker];
+        };
+        [weakSelf presentViewController:preview animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"从相册更换头像" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
+        [weakSelf openPhotoLibraryPicker];
+    }]];
+    if (avatarImg) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"恢复默认头像" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a) {
+            [[SCUserManager sharedManager] updateCurrentUserAvatarImage:nil completion:^(BOOL ok) {
+                [SCToast showMessage:(ok ? @"已恢复默认头像" : @"恢复失败，请重试")];
+            }];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+/// 调起系统原生相册选择器（PHPickerViewController，免全量相册权限弹窗，iOS 15+ 推荐）。
+- (void)openPhotoLibraryPicker {
+    PHPickerConfiguration *config = [[PHPickerConfiguration alloc] init];
+    config.selectionLimit = 1;
+    config.filter = [PHPickerFilter imagesFilter];
+    PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:config];
+    picker.delegate = self;
+    picker.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+#pragma mark - PHPickerViewControllerDelegate
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    __weak typeof(self) weakSelf = self;
+    [picker dismissViewControllerAnimated:YES completion:^{
+        PHPickerResult *first = results.firstObject;
+        if (!first) return;
+        NSItemProvider *provider = first.itemProvider;
+
+        void (^presentCropper)(UIImage *) = ^(UIImage *image) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (!image) {
+                    [SCToast showMessage:@"无法读取所选图片，请换一张重试"];
+                    return;
+                }
+                SCAvatarCropViewController *cropVC = [[SCAvatarCropViewController alloc] initWithSourceImage:image];
+                cropVC.onComplete = ^(UIImage *croppedImage) {
+                    [[SCUserManager sharedManager] updateCurrentUserAvatarImage:croppedImage completion:^(BOOL ok) {
+                        [SCToast showMessage:(ok ? @"头像已更新" : @"保存头像失败，请重试")];
+                    }];
+                };
+                [strongSelf presentViewController:cropVC animated:YES completion:nil];
+            });
+        };
+
+        if ([provider canLoadObjectOfClass:[UIImage class]]) {
+            [provider loadObjectOfClass:[UIImage class] completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object, NSError * _Nullable error) {
+                UIImage *img = [object isKindOfClass:[UIImage class]] ? (UIImage *)object : nil;
+                if (img && !error) {
+                    presentCropper(img);
+                } else {
+                    [provider loadDataRepresentationForTypeIdentifier:@"public.image" completionHandler:^(NSData * _Nullable data, __unused NSError * _Nullable dataErr) {
+                        presentCropper(data ? [UIImage imageWithData:data] : nil);
+                    }];
+                }
+            }];
+        } else {
+            [provider loadDataRepresentationForTypeIdentifier:@"public.image" completionHandler:^(NSData * _Nullable data, __unused NSError * _Nullable dataErr) {
+                presentCropper(data ? [UIImage imageWithData:data] : nil);
+            }];
+        }
+    }];
+}
+
+/// 弹出底部 ActionSheet（编辑个人资料 / 更换头像 / 系统分享个人资料主页）。
 - (void)handleMoreActions {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:self.nameLabel.text message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"编辑个人资料" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
         [weakSelf handleEditNickname];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"更换头像" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
+        [weakSelf openPhotoLibraryPicker];
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"分享个人资料" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
         NSString *text = [NSString stringWithFormat:@"来看看 %@ 在 SpotifyClone 上的音乐主页", weakSelf.nameLabel.text ?: @"我"];

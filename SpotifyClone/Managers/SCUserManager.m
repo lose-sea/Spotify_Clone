@@ -32,6 +32,9 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
 @interface SCUserManager ()
 /// 内部可写当前活跃用户模型
 @property (nonatomic, strong, readwrite, nullable) SCUserModel *currentUser;
+/// 内存缓存当前用户自定义头像，避免切 Tab/列表复用时频繁读盘
+@property (nonatomic, strong, nullable) UIImage *cachedAvatarImage;
+@property (nonatomic, copy, nullable) NSString *cachedAvatarUserId;
 @end
 
 @implementation SCUserManager
@@ -60,6 +63,8 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }
     __weak typeof(self) weakSelf = self;
     [[SCDatabaseManager sharedManager] fetchUserById:savedId completion:^(SCUserModel * _Nullable user) {
+        weakSelf.cachedAvatarUserId = nil;
+        weakSelf.cachedAvatarImage = nil;
         weakSelf.currentUser = user;
         if (user) {
             // 通知 SCLibraryManager 等监听者按照恢复后的 userId 加载对应收藏缓存
@@ -380,9 +385,112 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
+#pragma mark - 自定义头像按账号本地持久化
+
+- (nullable NSString *)avatarFilePathForUserId:(NSString *)userId {
+    if (userId.length == 0) return nil;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"];
+    NSMutableString *safe = [NSMutableString stringWithCapacity:userId.length];
+    for (NSUInteger i = 0; i < userId.length; i++) {
+        unichar ch = [userId characterAtIndex:i];
+        if ([allowed characterIsMember:ch]) {
+            [safe appendFormat:@"%C", ch];
+        } else {
+            [safe appendString:@"_"];
+        }
+    }
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *dir = [docs stringByAppendingPathComponent:@"Avatars"];
+    return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.jpg", safe]];
+}
+
+- (nullable UIImage *)currentUserAvatarImage {
+    NSString *uid = self.currentUser.userId;
+    if (uid.length == 0) return nil;
+    if ([self.cachedAvatarUserId isEqualToString:uid]) {
+        return self.cachedAvatarImage;
+    }
+    NSString *path = [self avatarFilePathForUserId:uid];
+    UIImage *img = (path.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:path])
+        ? [UIImage imageWithContentsOfFile:path]
+        : nil;
+    self.cachedAvatarUserId = uid;
+    self.cachedAvatarImage = img;
+    return img;
+}
+
+- (void)updateCurrentUserAvatarImage:(nullable UIImage *)image
+                          completion:(nullable void (^)(BOOL ok))completion {
+    NSString *uid = self.currentUser.userId;
+    NSString *path = [self avatarFilePathForUserId:uid];
+    if (uid.length == 0 || path.length == 0) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+        return;
+    }
+
+    self.cachedAvatarUserId = uid;
+    self.cachedAvatarImage = image;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSFileManager *fm = [NSFileManager defaultManager];
+        BOOL ok = NO;
+        if (image) {
+            NSString *dir = [path stringByDeletingLastPathComponent];
+            if (![fm fileExistsAtPath:dir]) {
+                [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+            }
+            NSData *data = UIImageJPEGRepresentation(image, 0.85);
+            ok = (data != nil) && [data writeToFile:path options:NSDataWritingAtomic error:nil];
+        } else {
+            if ([fm fileExistsAtPath:path]) {
+                ok = [fm removeItemAtPath:path error:nil];
+            } else {
+                ok = YES;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf && !ok && image) {
+                strongSelf.cachedAvatarUserId = nil;
+                strongSelf.cachedAvatarImage = nil;
+            }
+            if (strongSelf) {
+                [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:strongSelf.currentUser];
+            }
+            if (completion) completion(ok);
+        });
+    });
+}
+
++ (void)applyCurrentAvatarToButton:(UIButton *)button
+           fallbackBackgroundColor:(nullable UIColor *)fallbackColor {
+    if (!button) return;
+    SCUserManager *um = [SCUserManager sharedManager];
+    SCUserModel *user = um.currentUser;
+    UIImage *avatarImg = [um currentUserAvatarImage];
+
+    button.clipsToBounds = YES;
+    button.imageView.contentMode = UIViewContentModeScaleAspectFill;
+    if (avatarImg) {
+        UIImage *orig = [avatarImg imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        [button setTitle:@"" forState:UIControlStateNormal];
+        [button setBackgroundImage:orig forState:UIControlStateNormal];
+        button.backgroundColor = [UIColor clearColor];
+    } else {
+        [button setBackgroundImage:nil forState:UIControlStateNormal];
+        [button setTitle:(user ? [user avatarInitial] : @"G") forState:UIControlStateNormal];
+        UIColor *defaultBg = user.isGuest
+            ? [UIColor colorWithRed:0xB4/255.0 green:0x6B/255.0 blue:0x48/255.0 alpha:1.0]
+            : [UIColor colorWithRed:0x50/255.0 green:0x9B/255.0 blue:0xF5/255.0 alpha:1.0];
+        button.backgroundColor = fallbackColor ?: defaultBg;
+    }
+}
+
 /// 退出登录：清除内存态、NSUserDefaults 及云端实时连接，保留 WCDB 中的所有用户和游客数据
 - (void)logout {
     [[SCSocialManager sharedManager] logoutCloudSession];
+    self.cachedAvatarUserId = nil;
+    self.cachedAvatarImage = nil;
     self.currentUser = nil;
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kSCCurrentUserIdDefaultsKey];
     [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:nil];
@@ -390,6 +498,8 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
 
 /// 统一激活用户会话：更新内存模型 -> 写入 NSUserDefaults -> 广播用户切换通知
 - (void)activateUser:(SCUserModel *)user {
+    self.cachedAvatarUserId = nil;
+    self.cachedAvatarImage = nil;
     self.currentUser = user;
     [[NSUserDefaults standardUserDefaults] setObject:user.userId forKey:kSCCurrentUserIdDefaultsKey];
     [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:user];

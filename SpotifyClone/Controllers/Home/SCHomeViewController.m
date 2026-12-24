@@ -577,11 +577,9 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLibraryDidChange) name:SCLibraryDidChangeNotification object:nil];
 }
 
-/// 根据当前账号状态（游客 / 正式用户）刷新左上角头像首字母与背景色
+/// 根据当前账号状态（自定义头像 / 游客 / 正式用户）刷新左上角头像
 - (void)refreshAvatar {
-    SCUserModel *u = [SCUserManager sharedManager].currentUser;
-    [self.avatarButton setTitle:(u ? [u avatarInitial] : @"G") forState:UIControlStateNormal];
-    self.avatarButton.backgroundColor = u.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+    [SCUserManager applyCurrentAvatarToButton:self.avatarButton fallbackBackgroundColor:nil];
 }
 
 /// 当前播放曲目变化时刷新列表可见单元格状态
