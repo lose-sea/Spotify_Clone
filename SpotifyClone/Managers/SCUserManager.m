@@ -15,6 +15,8 @@
 //     退出登录时不删除游客记录，也不向正式账号迁移游客数据，保证各身份数据边界清晰。
 //
       
+
+
 #import "SCUserManager.h"
 #import "SCSocialManager.h"
 #import "../Services/SCSocialAPIClient.h"
