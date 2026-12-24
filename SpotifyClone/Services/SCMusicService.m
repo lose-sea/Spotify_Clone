@@ -115,7 +115,7 @@
                         // 2. 告知首页是否还有下一页, 为 NO 时停止下滑加载
                         // 3. 当本页所有的请求全部失败之后传出错误
                         completion:(void (^)(NSArray<SCHomeMoreSection *> * _Nullable, BOOL, NSError * _Nullable))completion {
-    // 依据顶部 Chip 筛选条件限制最大页数与每页并发分区数（0=全部，1=音乐）
+    // 依据顶部 Chip 筛选条件限制最大页数与每页并发分区数（0=全部，1=音乐，3=播客，4=有声书）
     NSInteger maxPage = 0;
     NSInteger slotCount = 0;
     // 按页码编排各主题分区，覆盖多元曲风与卡片形态
@@ -124,6 +124,12 @@
         slotCount = 3;
     } else if (filterIndex == 1) {
         maxPage = 4;
+        slotCount = 2;
+    } else if (filterIndex == 3) {
+        maxPage = 3;
+        slotCount = 2;
+    } else if (filterIndex == 4) {
+        maxPage = 2;
         slotCount = 2;
     }
 
@@ -240,6 +246,28 @@
         }];
     };
 
+    // 局部辅助 Block 5：按电台接口拉取播客/有声书分区
+    void (^loadRadios)(NSInteger, NSString *, NSString *, NSDictionary *, NSString *) = ^(NSInteger idx, NSString *title, NSString *path, NSDictionary *params, NSString *listKey) {
+        dispatch_group_enter(group);
+        [[SCNetworkManager sharedManager] GET:path parameters:params success:^(NSDictionary *res) {
+            NSArray<SCRadioModel *> *radios = [NSArray yy_modelArrayWithClass:[SCRadioModel class] json:res[listKey]] ?: @[];
+            if (radios.count > 10) {
+                radios = [radios subarrayWithRange:NSMakeRange(0, 10)];
+            }
+            if (radios.count > 0) {
+                SCHomeMoreSection *sec = [[SCHomeMoreSection alloc] init];
+                sec.title = title;
+                sec.style = SCHomeMoreSectionStyleRadio;
+                sec.items = radios;
+                @synchronized (slots) { slots[idx] = sec; }
+            }
+            dispatch_group_leave(group);
+        } failure:^(NSError *error) {
+            recordError(error);
+            dispatch_group_leave(group);
+        }];
+    };
+
     // 按页码编排各主题分区，覆盖多元曲风与卡片形态
     if (filterIndex == 0) {
         if (page == 1) {
@@ -267,7 +295,7 @@
             loadPlaylistCat(1, @"夜晚与微醺", @"夜晚");
             loadPlaylistCat(2, @"运动与燃脂", @"运动");
         }
-    } else {
+    } else if (filterIndex == 1) {
         if (page == 1) {
             loadPlaylistCat(0, @"民谣与木吉他", @"民谣");
             loadPlaylistCat(1, @"电子节拍空间", @"电子");
@@ -280,6 +308,25 @@
         } else {
             loadPlaylistCat(0, @"轻音乐与放松", @"轻音乐");
             loadPlaylistCat(1, @"古风国韵精选", @"古风");
+        }
+    } else if (filterIndex == 3) {
+        if (page == 1) {
+            loadRadios(0, @"脱口秀精选", SCAPIPathDJRadioHot, @{@"cateId": @8, @"limit": @10}, @"djRadios");
+            loadRadios(1, @"情感电台", SCAPIPathDJRadioHot, @{@"cateId": @3, @"limit": @10}, @"djRadios");
+        } else if (page == 2) {
+            loadRadios(0, @"知识与成长", SCAPIPathDJRadioHot, @{@"cateId": @11, @"limit": @10}, @"djRadios");
+            loadRadios(1, @"生活方式", SCAPIPathDJRadioHot, @{@"cateId": @6, @"limit": @10}, @"djRadios");
+        } else {
+            loadRadios(0, @"娱乐与影视", SCAPIPathDJRadioHot, @{@"cateId": @5, @"limit": @10}, @"djRadios");
+            loadRadios(1, @"创作翻唱电台", SCAPIPathDJRadioHot, @{@"cateId": @2001, @"limit": @10}, @"djRadios");
+        }
+    } else if (filterIndex == 4) {
+        if (page == 1) {
+            loadRadios(0, @"悬疑与故事", SCAPIPathDJRecommendType, @{@"type": @3080097}, @"djRadios");
+            loadRadios(1, @"广播剧专区", SCAPIPathDJRadioHot, @{@"cateId": @3088097, @"limit": @10}, @"djRadios");
+        } else {
+            loadRadios(0, @"更多热门有声书", SCAPIPathDJRadioHot, @{@"cateId": @10001, @"limit": @12, @"offset": @12}, @"djRadios");
+            loadRadios(1, @"知识书单", SCAPIPathDJRadioHot, @{@"cateId": @11, @"limit": @10}, @"djRadios");
         }
     }
 
@@ -298,6 +345,224 @@
             if (completion) completion(result, hasMore, nil);
         }
     });
+}
+
+#pragma mark - Podcast & Audiobook (DJ Radio)
+
++ (void)fetchRadioFeedForAudiobook:(BOOL)isAudiobook
+                        completion:(void (^)(NSArray<SCRadioModel *> * _Nullable,
+                                             NSArray<SCHomeMoreSection *> * _Nullable,
+                                             NSError * _Nullable))completion {
+    dispatch_group_t group = dispatch_group_create();
+    const NSInteger slotCount = 4;
+    NSMutableArray *slots = [NSMutableArray arrayWithCapacity:slotCount];
+    for (NSInteger i = 0; i < slotCount; i++) {
+        [slots addObject:[NSNull null]];
+    }
+    __block NSArray<SCRadioModel *> *shortcuts = @[];
+    __block NSError *firstError = nil;
+
+    void (^recordError)(NSError *) = ^(NSError *error) {
+        if (!error) return;
+        @synchronized (group) {
+            if (!firstError) firstError = error;
+        }
+    };
+
+    void (^loadSlot)(NSInteger, NSString *, NSString *, NSDictionary *, NSString *, BOOL) = ^(NSInteger idx,
+                                                                                              NSString *title,
+                                                                                              NSString *path,
+                                                                                              NSDictionary *params,
+                                                                                              NSString *listKey,
+                                                                                              BOOL captureShortcuts) {
+        dispatch_group_enter(group);
+        [[SCNetworkManager sharedManager] GET:path parameters:params success:^(NSDictionary *res) {
+            NSArray<SCRadioModel *> *radios = [NSArray yy_modelArrayWithClass:[SCRadioModel class] json:res[listKey]] ?: @[];
+            if (captureShortcuts && radios.count > 0) {
+                NSArray<SCRadioModel *> *picked = radios.count > 6 ? [radios subarrayWithRange:NSMakeRange(0, 6)] : radios;
+                @synchronized (group) {
+                    shortcuts = picked;
+                }
+            }
+            if (radios.count > 10) {
+                radios = [radios subarrayWithRange:NSMakeRange(0, 10)];
+            }
+            if (radios.count > 0) {
+                SCHomeMoreSection *sec = [[SCHomeMoreSection alloc] init];
+                sec.title = title;
+                sec.style = SCHomeMoreSectionStyleRadio;
+                sec.items = radios;
+                @synchronized (slots) { slots[idx] = sec; }
+            }
+            dispatch_group_leave(group);
+        } failure:^(NSError *error) {
+            recordError(error);
+            dispatch_group_leave(group);
+        }];
+    };
+
+    if (isAudiobook) {
+        loadSlot(0, @"热门有声书", SCAPIPathDJRadioHot, @{@"cateId": @10001, @"limit": @12, @"offset": @0}, @"djRadios", YES);
+        loadSlot(1, @"编辑精选有声书", SCAPIPathDJRecommendType, @{@"type": @10001}, @"djRadios", NO);
+        loadSlot(2, @"人文历史", SCAPIPathDJRecommendType, @{@"type": @3080098}, @"djRadios", NO);
+        loadSlot(3, @"文学出版", SCAPIPathDJRecommendType, @{@"type": @3148096}, @"djRadios", NO);
+    } else {
+        loadSlot(0, @"热门播客", SCAPIPathDJHot, @{@"limit": @12}, @"djRadios", YES);
+        loadSlot(1, @"精选推荐播客", SCAPIPathDJRecommend, nil, @"djRadios", NO);
+        loadSlot(2, @"热门播客榜", SCAPIPathDJToplist, @{@"type": @"hot", @"limit": @10}, @"toplist", NO);
+        loadSlot(3, @"音乐播客", SCAPIPathDJRadioHot, @{@"cateId": @2, @"limit": @10}, @"djRadios", NO);
+    }
+
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        NSMutableArray<SCHomeMoreSection *> *sections = [NSMutableArray array];
+        for (id obj in slots) {
+            if ([obj isKindOfClass:[SCHomeMoreSection class]]) {
+                [sections addObject:(SCHomeMoreSection *)obj];
+            }
+        }
+        if (sections.count == 0 && firstError) {
+            if (completion) completion(nil, nil, firstError);
+        } else {
+            if (completion) completion(shortcuts, sections, nil);
+        }
+    });
+}
+
++ (void)fetchRadioDetailWithId:(NSString *)radioId
+                         limit:(NSInteger)limit
+                        offset:(NSInteger)offset
+                    completion:(void (^)(SCRadioModel * _Nullable,
+                                         NSArray<SCSongModel *> * _Nullable,
+                                         BOOL,
+                                         NSInteger,
+                                         NSError * _Nullable))completion {
+    if (radioId.length == 0) {
+        NSError *err = [NSError errorWithDomain:SCNetworkErrorDomain code:-1 userInfo:@{NSLocalizedDescriptionKey: @"无效节目 ID"}];
+        if (completion) completion(nil, nil, NO, 0, err);
+        return;
+    }
+
+    dispatch_group_t group = dispatch_group_create();
+    __block SCRadioModel *radio = nil;
+    __block NSArray<SCSongModel *> *episodes = @[];
+    __block BOOL hasMore = NO;
+    __block NSInteger totalCount = 0;
+    __block NSError *lastError = nil;
+
+    dispatch_group_enter(group);
+    [[SCNetworkManager sharedManager] GET:SCAPIPathDJDetail parameters:@{@"rid": radioId} success:^(NSDictionary *res) {
+        if ([res[@"data"] isKindOfClass:[NSDictionary class]]) {
+            radio = [SCRadioModel yy_modelWithDictionary:res[@"data"]];
+        }
+        dispatch_group_leave(group);
+    } failure:^(NSError *error) {
+        lastError = error;
+        dispatch_group_leave(group);
+    }];
+
+    dispatch_group_enter(group);
+    [self fetchRadioProgramsWithId:radioId
+                             limit:limit
+                            offset:offset
+                        completion:^(NSArray<SCSongModel *> * _Nullable list, BOOL more, NSInteger count, NSError * _Nullable error) {
+        episodes = list ?: @[];
+        hasMore = more;
+        totalCount = count;
+        if (error && !lastError) lastError = error;
+        dispatch_group_leave(group);
+    }];
+
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        if (!radio && episodes.count == 0 && lastError) {
+            if (completion) completion(nil, nil, NO, 0, lastError);
+            return;
+        }
+        // 为缺少封面的分集回退使用节目主封面，缺少专辑名时补充节目标题
+        if (radio) {
+            for (SCSongModel *ep in episodes) {
+                if (ep.coverURL.length == 0 && radio.coverURL.length > 0) {
+                    ep.coverURL = radio.coverURL;
+                }
+                if (ep.albumName.length == 0 && radio.name.length > 0) {
+                    ep.albumName = radio.name;
+                }
+            }
+        }
+        if (completion) completion(radio, episodes, hasMore, totalCount, nil);
+    });
+}
+
++ (void)fetchRadioProgramsWithId:(NSString *)radioId
+                           limit:(NSInteger)limit
+                          offset:(NSInteger)offset
+                      completion:(void (^)(NSArray<SCSongModel *> * _Nullable,
+                                           BOOL,
+                                           NSInteger,
+                                           NSError * _Nullable))completion {
+    if (radioId.length == 0) {
+        NSError *err = [NSError errorWithDomain:SCNetworkErrorDomain code:-1 userInfo:@{NSLocalizedDescriptionKey: @"无效节目 ID"}];
+        if (completion) completion(nil, NO, 0, err);
+        return;
+    }
+
+    NSDictionary *params = @{@"rid": radioId, @"limit": @(limit), @"offset": @(offset)};
+    [[SCNetworkManager sharedManager] GET:SCAPIPathDJProgram parameters:params success:^(NSDictionary *res) {
+        NSArray *rawPrograms = [res[@"programs"] isKindOfClass:[NSArray class]] ? res[@"programs"] : @[];
+        BOOL more = [res[@"more"] boolValue];
+        NSInteger count = [res[@"count"] integerValue];
+
+        NSMutableArray<SCSongModel *> *episodes = [NSMutableArray arrayWithCapacity:rawPrograms.count];
+        for (id obj in rawPrograms) {
+            if (![obj isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *prog = (NSDictionary *)obj;
+            NSDictionary *mainSong = [prog[@"mainSong"] isKindOfClass:[NSDictionary class]] ? prog[@"mainSong"] : nil;
+            id rawId = mainSong[@"id"] ?: prog[@"mainTrackId"];
+            if (!rawId || rawId == [NSNull null]) continue;
+            NSString *songId = [NSString stringWithFormat:@"%@", rawId];
+            if (songId.length == 0 || [songId isEqualToString:@"0"]) continue;
+
+            NSDictionary *dj = [prog[@"dj"] isKindOfClass:[NSDictionary class]] ? prog[@"dj"] : nil;
+            NSDictionary *progRadio = [prog[@"radio"] isKindOfClass:[NSDictionary class]] ? prog[@"radio"] : nil;
+            NSDictionary *songAlbum = [mainSong[@"album"] isKindOfClass:[NSDictionary class]] ? mainSong[@"album"] : nil;
+
+            SCSongModel *ep = [[SCSongModel alloc] init];
+            ep.songId = songId;
+            NSString *name = [prog[@"name"] isKindOfClass:[NSString class]] ? prog[@"name"] : nil;
+            if (name.length == 0 && [mainSong[@"name"] isKindOfClass:[NSString class]]) {
+                name = mainSong[@"name"];
+            }
+            ep.name = name.length > 0 ? name : @"未命名节目";
+
+            NSString *djName = [dj[@"nickname"] isKindOfClass:[NSString class]] ? dj[@"nickname"] : nil;
+            NSString *radioName = [progRadio[@"name"] isKindOfClass:[NSString class]] ? progRadio[@"name"] : nil;
+            ep.artistName = djName.length > 0 ? djName : (radioName.length > 0 ? radioName : @"播客主播");
+            if (dj[@"userId"] && dj[@"userId"] != [NSNull null]) {
+                ep.artistId = [NSString stringWithFormat:@"%@", dj[@"userId"]];
+            } else {
+                ep.artistId = @"";
+            }
+            ep.albumId = radioId;
+            ep.albumName = radioName ?: @"";
+
+            NSString *rawCover = [prog[@"coverUrl"] isKindOfClass:[NSString class]] ? prog[@"coverUrl"] : nil;
+            if (rawCover.length == 0 && [songAlbum[@"picUrl"] isKindOfClass:[NSString class]]) {
+                rawCover = songAlbum[@"picUrl"];
+            }
+            ep.coverURL = [SCURLHelper httpsURLStringFromString:rawCover] ?: @"";
+
+            NSInteger dur = [prog[@"duration"] integerValue];
+            if (dur <= 0) {
+                dur = [mainSong[@"duration"] integerValue];
+            }
+            ep.durationMs = dur;
+            ep.fee = [mainSong[@"fee"] integerValue];
+
+            [episodes addObject:ep];
+        }
+        if (completion) completion(episodes, more, count, nil);
+    } failure:^(NSError *error) {
+        if (completion) completion(nil, NO, 0, error);
+    }];
 }
 
 #pragma mark - Playable Song URL (/song/url/v1)

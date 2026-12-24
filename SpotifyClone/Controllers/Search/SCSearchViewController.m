@@ -16,6 +16,7 @@
 #import "../Detail/SCPlaylistDetailViewController.h"
 #import "../Detail/SCAlbumDetailViewController.h"
 #import "../Detail/SCArtistDetailViewController.h"
+#import "../Detail/SCRadioDetailViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCURLHelper.h"
 #import "../../Utils/SCToast.h"
@@ -172,6 +173,8 @@
 - (void)configurePlaylist:(SCPlaylistModel *)playlist isFavorited:(BOOL)isFavorited;
 /// 渲染专辑行（带 2 行标题、艺人名及右侧 ⊕/✓ 收藏状态）
 - (void)configureAlbum:(SCAlbumModel *)album isFavorited:(BOOL)isFavorited;
+/// 渲染播客/有声书行（带 2 行标题、类型·主播名及右侧 ⊕/✓ 订阅状态）
+- (void)configureRadio:(SCRadioModel *)radio isFavorited:(BOOL)isFavorited;
 @end
 
 @implementation SCSearchEntityCell {
@@ -306,6 +309,24 @@
     _verifiedBadge.hidden = YES;
     _subtitleLabel.hidden = NO;
     _subtitleLabel.text = [NSString stringWithFormat:@"专辑 · %@", album.artistName];
+
+    _followPillButton.hidden = YES;
+    _plusButton.hidden = NO;
+    [_plusButton setImage:[UIImage systemImageNamed:(isFavorited ? @"checkmark.circle.fill" : @"plus.circle")] forState:UIControlStateNormal];
+    _plusButton.tintColor = isFavorited ? [SCTheme brandGreenColor] : [SCTheme textSecondaryColor];
+}
+
+- (void)configureRadio:(SCRadioModel *)radio isFavorited:(BOOL)isFavorited {
+    _coverView.layer.cornerRadius = SCCornerRadiusSmall;
+    [_coverView sd_setImageWithURL:[SCURLHelper imageURLWithString:radio.coverURL size:160]
+                  placeholderImage:[UIImage systemImageNamed:@"mic.circle.fill"]];
+    _coverView.tintColor = [SCTheme textMutedColor];
+    _titleLabel.numberOfLines = 2;
+    _titleLabel.text = radio.name;
+    _verifiedBadge.hidden = YES;
+    _subtitleLabel.hidden = NO;
+    NSString *prefix = [radio isAudiobook] ? @"有声书" : @"播客";
+    _subtitleLabel.text = [NSString stringWithFormat:@"%@ · %@", prefix, radio.creatorName];
 
     _followPillButton.hidden = YES;
     _plusButton.hidden = NO;
@@ -481,11 +502,11 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
     self.coverPool = @[];
 
     self.topTiles = @[
-        @{@"title": @"音乐",     @"query": @"华语流行", @"color": @(0xDC148C), @"supported": @YES},
-        @{@"title": @"播客",     @"query": @"",         @"color": @(0x006450), @"supported": @NO},
-        @{@"title": @"有声书",   @"query": @"",         @"color": @(0x1E3264), @"supported": @NO},
-        @{@"title": @"现场活动", @"query": @"Live",     @"color": @(0x8D00FF), @"supported": @YES},
-        @{@"title": @"为你打造", @"query": @"私人雷达", @"color": @(0x8D67AB), @"supported": @YES}
+        @{@"title": @"音乐",     @"query": @"华语流行", @"color": @(0xDC148C), @"supported": @YES, @"searchType": @(SCSearchTypePlaylist)},
+        @{@"title": @"播客",     @"query": @"播客",     @"color": @(0x006450), @"supported": @YES, @"searchType": @(SCSearchTypeRadio)},
+        @{@"title": @"有声书",   @"query": @"有声书",   @"color": @(0x1E3264), @"supported": @YES, @"searchType": @(SCSearchTypeRadio)},
+        @{@"title": @"现场活动", @"query": @"Live",     @"color": @(0x8D00FF), @"supported": @YES, @"searchType": @(SCSearchTypePlaylist)},
+        @{@"title": @"为你打造", @"query": @"私人雷达", @"color": @(0x8D67AB), @"supported": @YES, @"searchType": @(SCSearchTypePlaylist)}
     ];
     self.discoverCards = @[
         @{@"tag": @"为你推荐",     @"query": @"华语金曲"},
@@ -794,7 +815,8 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         @{@"title": @"歌曲", @"type": @(SCSearchTypeSong)},
         @{@"title": @"艺人", @"type": @(SCSearchTypeArtist)},
         @{@"title": @"歌单", @"type": @(SCSearchTypePlaylist)},
-        @{@"title": @"专辑", @"type": @(SCSearchTypeAlbum)}
+        @{@"title": @"专辑", @"type": @(SCSearchTypeAlbum)},
+        @{@"title": @"播客", @"type": @(SCSearchTypeRadio)}
     ];
     NSMutableArray<UIButton *> *btns = [NSMutableArray array];
     for (NSDictionary *t in types) {
@@ -803,7 +825,7 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         [b setTitle:t[@"title"] forState:UIControlStateNormal];
         b.titleLabel.font = [SCTheme subheadlineBoldFont];
         b.layer.cornerRadius = 16.0;
-        b.contentEdgeInsets = UIEdgeInsetsMake(0, 16.0, 0, 16.0);
+        b.contentEdgeInsets = UIEdgeInsetsMake(0, 13.0, 0, 13.0);
         [b addTarget:self action:@selector(handleTypeChipTap:) forControlEvents:UIControlEventTouchUpInside];
         [b mas_makeConstraints:^(MASConstraintMaker *make) { make.height.mas_equalTo(32.0); }];
         [_chipStack addArrangedSubview:b];
@@ -1174,7 +1196,8 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
             [SCToast showMessage:[NSString stringWithFormat:@"「%@」频道暂未支持", d[@"title"]]];
             return;
         }
-        [self openActiveSearchWithQuery:d[@"query"] type:SCSearchTypePlaylist];
+        SCSearchType targetType = d[@"searchType"] ? (SCSearchType)[d[@"searchType"] integerValue] : SCSearchTypePlaylist;
+        [self openActiveSearchWithQuery:d[@"query"] type:targetType];
     } else if (indexPath.section == 1) {
         NSDictionary *d = self.discoverCards[indexPath.item];
         [self openActiveSearchWithQuery:d[@"query"] type:SCSearchTypeSong];
@@ -1343,6 +1366,19 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
                 [weakSelf.tableView reloadData];
             }];
         };
+    } else if ([item isKindOfClass:[SCRadioModel class]]) {
+        SCRadioModel *radio = item;
+        BOOL fav = [[SCLibraryManager sharedManager] isRadioFavorited:radio.radioId];
+        [cell configureRadio:radio isFavorited:fav];
+        cell.onRightActionTap = ^{
+            [[SCLibraryManager sharedManager] toggleFavoriteRadio:radio completion:^(BOOL isFavorited) {
+                NSString *msg = isFavorited
+                    ? ([radio isAudiobook] ? @"已将有声书加入音乐库" : @"已订阅播客至音乐库")
+                    : @"已取消订阅";
+                [SCToast showMessage:msg];
+                [weakSelf.tableView reloadData];
+            }];
+        };
     }
     return cell;
 }
@@ -1404,6 +1440,8 @@ typedef NS_ENUM(NSInteger, SCSearchDisplayMode) {
         [self.navigationController pushViewController:[[SCArtistDetailViewController alloc] initWithArtist:item] animated:YES];
     } else if ([item isKindOfClass:[SCPlaylistModel class]]) {
         [self.navigationController pushViewController:[[SCPlaylistDetailViewController alloc] initWithPlaylist:item] animated:YES];
+    } else if ([item isKindOfClass:[SCRadioModel class]]) {
+        [self.navigationController pushViewController:[[SCRadioDetailViewController alloc] initWithRadio:item] animated:YES];
     }
 }
 

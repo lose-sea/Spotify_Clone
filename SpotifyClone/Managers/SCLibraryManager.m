@@ -29,6 +29,8 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
 @property (nonatomic, strong) NSMutableSet<NSString *> *favoritePlaylistIds;
 /// 当前活跃用户的“已收藏专辑 ID”内存索引集合
 @property (nonatomic, strong) NSMutableSet<NSString *> *favoriteAlbumIds;
+/// 当前活跃用户的“已订阅播客/有声书 ID”内存索引集合
+@property (nonatomic, strong) NSMutableSet<NSString *> *favoriteRadioIds;
 
 @end
 
@@ -50,6 +52,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
         _followedArtistIds = [NSMutableSet set];
         _favoritePlaylistIds = [NSMutableSet set];
         _favoriteAlbumIds = [NSMutableSet set];
+        _favoriteRadioIds = [NSMutableSet set];
         // 监听账号变更（登录、注册、切换游客/演示账号、退出登录），自动重新加载对应用户的内存索引
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(reloadForCurrentUser)
@@ -74,6 +77,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
     [self.followedArtistIds removeAllObjects];
     [self.favoritePlaylistIds removeAllObjects];
     [self.favoriteAlbumIds removeAllObjects];
+    [self.favoriteRadioIds removeAllObjects];
 
     NSString *uid = [self activeUserId];
     __weak typeof(self) weakSelf = self;
@@ -94,6 +98,10 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
         for (SCFavoriteRecord *r in records) [weakSelf.favoriteAlbumIds addObject:r.targetId];
         [weakSelf notifyChanged];
     }];
+    [[SCDatabaseManager sharedManager] fetchFavoritesForUser:uid type:SCFavoriteTargetRadio completion:^(NSArray<SCFavoriteRecord *> *records) {
+        for (SCFavoriteRecord *r in records) [weakSelf.favoriteRadioIds addObject:r.targetId];
+        [weakSelf notifyChanged];
+    }];
 }
 
 #pragma mark - 内存索引同步查询
@@ -102,6 +110,7 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
 - (BOOL)isArtistFollowed:(NSString *)artistId { return artistId.length > 0 && [self.followedArtistIds containsObject:artistId]; }
 - (BOOL)isPlaylistFavorited:(NSString *)playlistId { return playlistId.length > 0 && [self.favoritePlaylistIds containsObject:playlistId]; }
 - (BOOL)isAlbumFavorited:(NSString *)albumId { return albumId.length > 0 && [self.favoriteAlbumIds containsObject:albumId]; }
+- (BOOL)isRadioFavorited:(NSString *)radioId { return radioId.length > 0 && [self.favoriteRadioIds containsObject:radioId]; }
 
 #pragma mark - 收藏 / 关注写操作（乐观更新内存 + 异步写库）
 
@@ -177,6 +186,28 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
     } else {
         [self.favoriteAlbumIds addObject:album.albumId];
         SCFavoriteRecord *rec = [self buildRecordForUser:uid type:SCFavoriteTargetAlbum targetId:album.albumId title:album.name subtitle:album.artistName cover:album.coverURL];
+        [[SCDatabaseManager sharedManager] saveFavorite:rec completion:^(BOOL ok) {
+            [self notifyChanged];
+            if (completion) completion(YES);
+        }];
+    }
+}
+
+- (void)toggleFavoriteRadio:(SCRadioModel *)radio completion:(void (^)(BOOL))completion {
+    if (!radio || radio.radioId.length == 0) return;
+    NSString *uid = [self activeUserId];
+    if ([self isRadioFavorited:radio.radioId]) {
+        [self.favoriteRadioIds removeObject:radio.radioId];
+        [[SCDatabaseManager sharedManager] deleteFavoriteForUser:uid type:SCFavoriteTargetRadio targetId:radio.radioId completion:^(BOOL ok) {
+            [self notifyChanged];
+            if (completion) completion(NO);
+        }];
+    } else {
+        [self.favoriteRadioIds addObject:radio.radioId];
+        NSString *prefix = [radio isAudiobook] ? @"有声书" : @"播客";
+        NSString *creator = radio.creatorName.length > 0 ? radio.creatorName : @"播客主播";
+        NSString *subtitle = [NSString stringWithFormat:@"%@ · %@", prefix, creator];
+        SCFavoriteRecord *rec = [self buildRecordForUser:uid type:SCFavoriteTargetRadio targetId:radio.radioId title:radio.name subtitle:subtitle cover:radio.coverURL];
         [[SCDatabaseManager sharedManager] saveFavorite:rec completion:^(BOOL ok) {
             [self notifyChanged];
             if (completion) completion(YES);

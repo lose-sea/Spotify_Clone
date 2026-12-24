@@ -18,6 +18,8 @@
 #import "../Detail/SCPlaylistDetailViewController.h"
 #import "../Detail/SCAlbumDetailViewController.h"
 #import "../Detail/SCArtistDetailViewController.h"
+#import "../Detail/SCRadioDetailViewController.h"
+#import "../Home/SCHomeViewController.h"
 #import "../Download/SCDownloadViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCURLHelper.h"
@@ -189,7 +191,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     }];
     [chipStack addArrangedSubview:_resetChipButton];
 
-    NSArray<NSString *> *chips = @[@"歌单", @"艺人"];
+    NSArray<NSString *> *chips = @[@"歌单", @"艺人", @"播客与有声书"];
     NSMutableArray<UIButton *> *btns = [NSMutableArray array];
     for (NSInteger i = 0; i < (NSInteger)chips.count; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -301,6 +303,7 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     __block NSArray<SCPlaylistModel *> *userPlaylists = @[];
     __block NSArray<SCFavoriteRecord *> *favPlaylists = @[];
     __block NSArray<SCFavoriteRecord *> *favArtists = @[];
+    __block NSArray<SCFavoriteRecord *> *favRadios = @[];
     __block NSArray<SCSongModel *> *playHistory = @[];
     __block NSArray<SCDownloadModel *> *downloads = @[];
 
@@ -313,6 +316,8 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
     [lm fetchFavoritesByType:SCFavoriteTargetPlaylist completion:^(NSArray<SCFavoriteRecord *> *r) { favPlaylists = r; dispatch_group_leave(group); }];
     dispatch_group_enter(group);
     [lm fetchFavoritesByType:SCFavoriteTargetArtist completion:^(NSArray<SCFavoriteRecord *> *r) { favArtists = r; dispatch_group_leave(group); }];
+    dispatch_group_enter(group);
+    [lm fetchFavoritesByType:SCFavoriteTargetRadio completion:^(NSArray<SCFavoriteRecord *> *r) { favRadios = r; dispatch_group_leave(group); }];
     dispatch_group_enter(group);
     [lm fetchPlayHistoryWithLimit:40 completion:^(NSArray<SCSongModel *> *songs) { playHistory = songs; dispatch_group_leave(group); }];
     dispatch_group_enter(group);
@@ -411,6 +416,19 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
             }
         }
 
+        // 2.5 播客与有声书订阅
+        if (showAll || weakSelf.selectedChip == 2) {
+            for (SCFavoriteRecord *rec in favRadios) {
+                SCLibraryItem *it = [[SCLibraryItem alloc] init];
+                it.kind = @"favRadio";
+                it.title = rec.title;
+                it.subtitle = rec.subtitle.length > 0 ? rec.subtitle : @"播客";
+                it.imageURL = rec.coverURL;
+                it.payload = rec;
+                [contentItems addObject:it];
+            }
+        }
+
         // 若用户切换为「按名称」排序，仅对媒体内容项做 localizedCompare 排序（底部快捷入口始终固定沉底）
         if (weakSelf.sortByName) {
             [contentItems sortUsingComparator:^NSComparisonResult(SCLibraryItem *a, SCLibraryItem *b) {
@@ -427,13 +445,14 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
             addArtist.isActionRow = YES;
             [contentItems addObject:addArtist];
         }
-        if (showAll) {
+        if (showAll || weakSelf.selectedChip == 2) {
             SCLibraryItem *addPod = [[SCLibraryItem alloc] init];
             addPod.kind = @"addPodcast";
             addPod.title = @"添加播客";
             addPod.isActionRow = YES;
             [contentItems addObject:addPod];
-
+        }
+        if (showAll) {
             SCLibraryItem *addEvent = [[SCLibraryItem alloc] init];
             addEvent.kind = @"addEvent";
             addEvent.title = @"添加活动和场馆";
@@ -662,7 +681,38 @@ static const NSInteger kSCMaxRecentArtistsInLibrary = 5;
         self.tabBarController.selectedIndex = 1;
         [SCToast showMessage:@"请在搜索页查找并关注你喜欢的艺人"];
     } else if ([item.kind isEqualToString:@"addPodcast"]) {
-        [self presentFrostedAlertWithTitle:@"「添加播客」暂未支持" message:@"本地网易云 API 当前仅提供音乐曲库内容。"];
+        if (self.tabBarController.viewControllers.count > 0) {
+            UIViewController *tab0 = self.tabBarController.viewControllers[0];
+            SCHomeViewController *homeVC = nil;
+            if ([tab0 isKindOfClass:[UINavigationController class]]) {
+                UIViewController *root = ((UINavigationController *)tab0).viewControllers.firstObject;
+                if ([root isKindOfClass:[SCHomeViewController class]]) {
+                    homeVC = (SCHomeViewController *)root;
+                }
+            } else if ([tab0 isKindOfClass:[SCHomeViewController class]]) {
+                homeVC = (SCHomeViewController *)tab0;
+            }
+            if (homeVC) {
+                [homeVC selectFilterIndex:3];
+            }
+            self.tabBarController.selectedIndex = 0;
+            [SCToast showMessage:@"已为你打开热门播客频道"];
+        }
+    } else if ([item.kind isEqualToString:@"favRadio"]) {
+        SCFavoriteRecord *rec = item.payload;
+        SCRadioModel *radio = [[SCRadioModel alloc] init];
+        radio.radioId = rec.targetId;
+        radio.name = rec.title;
+        radio.coverURL = rec.coverURL;
+        if ([rec.subtitle containsString:@" · "]) {
+            NSArray<NSString *> *parts = [rec.subtitle componentsSeparatedByString:@" · "];
+            radio.category = parts.firstObject ?: @"播客";
+            radio.creatorName = parts.count > 1 ? parts[1] : @"播客主播";
+        } else {
+            radio.category = [rec.subtitle containsString:@"有声书"] ? @"有声书" : @"播客";
+            radio.creatorName = @"播客主播";
+        }
+        [self.navigationController pushViewController:[[SCRadioDetailViewController alloc] initWithRadio:radio] animated:YES];
     } else if ([item.kind isEqualToString:@"addEvent"]) {
         [self presentFrostedAlertWithTitle:@"「活动和场馆」暂未支持" message:@"现场活动与场馆功能当前版本暂未开放。"];
     } else if ([item.kind isEqualToString:@"importMusic"]) {
