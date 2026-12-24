@@ -204,7 +204,7 @@
         make.centerY.equalTo(addAccountRow);
     }];
 
-    // 2. 主菜单列表（对齐实机截图顺序与蓝色「全新」标识）
+    // 2. 主菜单列表
     UIStackView *menuStack = [[UIStackView alloc] initWithArrangedSubviews:@[
         [self buildRowWithIcon:@"chart.line.uptrend.xyaxis" title:@"收听统计信息" badge:@"全新" tag:91],
         [self buildRowWithIcon:@"clock.arrow.circlepath" title:@"最近播放" badge:nil tag:1],

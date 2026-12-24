@@ -16,12 +16,14 @@
 #import "../Controllers/Main/SCMainTabBarController.h"
 #import "../Controllers/Download/SCDownloadViewController.h"
 #import "../Controllers/Settings/SCSecondaryPages.h"
+#import "../Controllers/Settings/SCListeningStatsViewController.h"
 #import "../Controllers/Social/SCFriendsViewController.h"
 #import "../Controllers/Social/SCChatViewController.h"
 #import "../Controllers/Social/SCListenRoomViewController.h"
 #import "../Managers/SCUserManager.h"
 #import "../Managers/SCSocialManager.h"
 #import "../Managers/SCLibraryManager.h"
+#import "../Managers/SCListeningStatsManager.h"
 #import "../Managers/SCMusicPlayerManager.h"
 #import "../Database/SCDatabaseManager.h"
 #import "../Utils/SCTheme.h"
@@ -61,8 +63,9 @@
     __weak typeof(self) weakSelf = self;
     [[SCUserManager sharedManager] restoreSessionWithCompletion:^(BOOL loggedIn) {
         if (loggedIn) {
-            // 会话恢复后先重载当前 userId 隔离的曲库（收藏/自建歌单），再切到主界面
+            // 会话恢复后先重载当前 userId 隔离的曲库与收听统计，再切到主界面
             [[SCLibraryManager sharedManager] reloadForCurrentUser];
+            [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
             // 直接进入主界面
             [weakSelf showMainInterfaceAnimated:NO];
         } else {
@@ -82,8 +85,9 @@
 
     // 登录或注册成功回调：通过 Coordinator 统一切换到主界面，LoginVC 自身完全不需要知道主界面类的存在
     welcomeVC.onAuthSuccess = ^(SCUserModel *user, BOOL isRegister) {
-        // 刷新当前用户的本地数据/曲库
+        // 刷新当前用户的本地数据/曲库与收听统计
         [[SCLibraryManager sharedManager] reloadForCurrentUser];
+        [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
         [weakSelf showMainInterfaceAnimated:YES];
         NSString *msg = isRegister
             ? [NSString stringWithFormat:@"注册成功，欢迎 %@", user.nickname]
@@ -95,6 +99,7 @@
     welcomeVC.onGuestContinueTap = ^{
         [[SCUserManager sharedManager] loginAsGuestWithCompletion:^(SCUserModel *user) {
             [[SCLibraryManager sharedManager] reloadForCurrentUser];
+            [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
             [weakSelf showMainInterfaceAnimated:YES];
             [SCToast showMessage:@"已以游客身份进入（本地数据将自动保留）"];
         }];
@@ -146,6 +151,9 @@
                 [weakTab pushViewControllerInActiveTab:profileVC];
                 break;
             }
+            case SCDrawerMenuActionListeningStats: // 收听统计信息
+                [weakTab pushViewControllerInActiveTab:[[SCListeningStatsViewController alloc] init]];
+                break;
             case SCDrawerMenuActionRecentPlays:     // 最近播放
                 [weakTab pushViewControllerInActiveTab:[[SCRecentPlayViewController alloc] init]];
                 break;

@@ -23,6 +23,7 @@
 #import "SCAudioSessionManager.h"
 #import "SCRemoteCommandManager.h"
 #import "SCLibraryManager.h"
+#import "SCListeningStatsManager.h"
 #import "SCDownloadManager.h"
 #import "../Services/SCMusicService.h"
 #import "../Utils/SCToast.h"
@@ -157,6 +158,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     NSTimeInterval duration = CMTimeGetSeconds(item.duration);
     if (isfinite(duration) && duration > 0) self.duration = duration;
     self.currentTime = MAX(0, current);
+    [[SCListeningStatsManager sharedManager] recordPlaybackProgressForSong:self.currentSong isPlaying:self.isPlaying];
     [self postProgressNotification];
 }
 
@@ -200,6 +202,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 
 - (void)pause {
     [self.player pause];
+    [[SCListeningStatsManager sharedManager] recordPlaybackProgressForSong:self.currentSong isPlaying:NO];
     if (self.state != SCPlaybackStateIdle && self.state != SCPlaybackStateError) {
         self.state = SCPlaybackStatePaused;
         [self postStateNotification];
@@ -274,6 +277,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     NSUInteger myToken = self.loadToken;
 
     [self.player pause];
+    [[SCListeningStatsManager sharedManager] recordPlaybackProgressForSong:nil isPlaying:NO];
     [self removeObservedItem];
 
     self.currentSong = song;
@@ -336,6 +340,8 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
                                                  name:AVPlayerItemDidPlayToEndTimeNotification
                                                object:item];
     [self.player replaceCurrentItemWithPlayerItem:item];
+    [[SCListeningStatsManager sharedManager] recordSongPlay:self.currentSong
+                                                  sessionId:[NSString stringWithFormat:@"%lu", (unsigned long)self.loadToken]];
     [self play];
 }
 
@@ -399,6 +405,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
                     }
                     break;
             }
+            [[SCListeningStatsManager sharedManager] recordPlaybackProgressForSong:self.currentSong isPlaying:self.isPlaying];
             [self postStateNotification];
         });
     } else {
@@ -412,6 +419,8 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     if (notification.object != self.observedItem) return;
     if (self.queueManager.playMode == SCPlayModeRepeatOne) {
         // 单曲循环：直接 Seek 到 0 秒并恢复播放，无需重新请求网络接口
+        NSString *repeatSessionId = [NSString stringWithFormat:@"%lu_rep_%.0f", (unsigned long)self.loadToken, [[NSDate date] timeIntervalSince1970]];
+        [[SCListeningStatsManager sharedManager] recordSongPlay:self.currentSong sessionId:repeatSessionId];
         [self seekToTime:0];
         [self play];
         return;
