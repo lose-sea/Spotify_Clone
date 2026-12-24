@@ -38,3 +38,6 @@ Config/Local.xcconfig
 # Logs & Temp
 *.log
 tmp/
+
+# Go Social Server Runtime Data
+Server/data/

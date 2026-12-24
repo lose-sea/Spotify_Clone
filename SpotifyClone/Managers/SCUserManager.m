@@ -16,6 +16,8 @@
 //
       
 #import "SCUserManager.h"
+#import "SCSocialManager.h"
+#import "../Services/SCSocialAPIClient.h"
 #import "../Database/SCDatabaseManager.h"
 #import "../Utils/SCPasswordHasher.h"
 
@@ -60,6 +62,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
         if (user) {
             // 通知 SCLibraryManager 等监听者按照恢复后的 userId 加载对应收藏缓存
             [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:user];
+            [[SCSocialManager sharedManager] restoreSessionForUser:user];
         }
         if (completion) completion(user != nil);
     }];
@@ -112,34 +115,55 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
 
     NSString *userId = [NSString stringWithFormat:@"u_%@", trimmedUser.lowercaseString];
     __weak typeof(self) weakSelf = self;
-    [[SCDatabaseManager sharedManager] fetchUserById:userId completion:^(SCUserModel * _Nullable existing) {
-        if (existing) {
-            if (completion) completion(nil, @"该用户名已被注册，请更换一个或直接登录");
-            return;
-        }
-        SCUserModel *user = [[SCUserModel alloc] init];
-        user.userId = userId;
-        user.nickname = trimmedUser;
-        // 未填邮箱时生成本地占位邮箱，满足模型非空展示需求
-        user.email = trimmedEmail.length > 0 ? trimmedEmail.lowercaseString : [NSString stringWithFormat:@"%@@local", trimmedUser.lowercaseString];
-        user.salt = [SCPasswordHasher generateRandomSalt];
-        user.passwordHash = [SCPasswordHasher hashPassword:password withSalt:user.salt];
-        user.isGuest = NO;
-        // 创建时间戳
-        user.createdAt = [[NSDate date] timeIntervalSince1970];
 
-        [[SCDatabaseManager sharedManager] saveUser:user completion:^(BOOL ok) {
-            if (!ok) {
-                if (completion) completion(nil, @"保存账号失败，请重试");
+    void (^localRegisterFallback)(void) = ^{
+        [[SCDatabaseManager sharedManager] fetchUserById:userId completion:^(SCUserModel * _Nullable existing) {
+            if (existing) {
+                if (completion) completion(nil, @"该用户名已被注册，请更换一个或直接登录");
                 return;
             }
-            [weakSelf activateUser:user];
-            if (completion) completion(user, nil);
+            SCUserModel *user = [[SCUserModel alloc] init];
+            user.userId = userId;
+            user.nickname = trimmedUser;
+            user.email = trimmedEmail.length > 0 ? trimmedEmail.lowercaseString : [NSString stringWithFormat:@"%@@local", trimmedUser.lowercaseString];
+            user.salt = [SCPasswordHasher generateRandomSalt];
+            user.passwordHash = [SCPasswordHasher hashPassword:password withSalt:user.salt];
+            user.isGuest = NO;
+            user.createdAt = [[NSDate date] timeIntervalSince1970];
+
+            [[SCDatabaseManager sharedManager] saveUser:user completion:^(BOOL ok) {
+                if (!ok) {
+                    if (completion) completion(nil, @"保存账号失败，请重试");
+                    return;
+                }
+                [weakSelf activateUser:user];
+                if (completion) completion(user, nil);
+            }];
         }];
+    };
+
+    [[SCSocialAPIClient sharedClient] registerWithUsername:trimmedUser password:password email:trimmedEmail nickname:trimmedUser completion:^(NSDictionary * _Nullable json, NSError * _Nullable error) {
+        if (json && !error) {
+            [weakSelf syncCloudUserFromAuthJSON:json rawPassword:password completion:^(SCUserModel * _Nullable user) {
+                if (user) {
+                    [[SCSocialManager sharedManager] adoptAuthResponse:json];
+                    [weakSelf activateUser:user];
+                    if (completion) completion(user, nil);
+                } else if (completion) {
+                    completion(nil, @"保存账号失败，请重试");
+                }
+            }];
+            return;
+        }
+        if ([error.domain isEqualToString:SCSocialAPIErrorDomain] && error.code >= 400 && error.code < 500) {
+            if (completion) completion(nil, error.localizedDescription ?: @"注册失败");
+            return;
+        }
+        localRegisterFallback();
     }];
 }
 
-/// 用户名登录：按 u_<lowercase> 查库并校验加盐哈希
+/// 用户名登录：优先连 Go 社交后端校验 JWT，不可达时自动降级本地 WCDB
 - (void)loginWithUsername:(NSString *)username
                  password:(NSString *)password
                completion:(void (^)(SCUserModel * _Nullable, NSString * _Nullable))completion {
@@ -155,18 +179,40 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
 
     NSString *userId = [NSString stringWithFormat:@"u_%@", trimmedUser.lowercaseString];
     __weak typeof(self) weakSelf = self;
-    [[SCDatabaseManager sharedManager] fetchUserById:userId completion:^(SCUserModel * _Nullable user) {
-        // 拦截不存在或标记为游客的记录，防止绕过密码校验
-        if (!user || user.isGuest) {
-            if (completion) completion(nil, @"该用户名尚未注册，请先切换到「注册」创建账号");
+
+    void (^localLoginFallback)(void) = ^{
+        [[SCDatabaseManager sharedManager] fetchUserById:userId completion:^(SCUserModel * _Nullable user) {
+            if (!user || user.isGuest) {
+                if (completion) completion(nil, @"该用户名尚未注册，请先切换到「注册」创建账号");
+                return;
+            }
+            if (![SCPasswordHasher verifyPassword:password salt:user.salt expectedHash:user.passwordHash]) {
+                if (completion) completion(nil, @"密码错误，请检查后重试");
+                return;
+            }
+            [weakSelf activateUser:user];
+            if (completion) completion(user, nil);
+        }];
+    };
+
+    [[SCSocialAPIClient sharedClient] loginWithAccount:trimmedUser password:password completion:^(NSDictionary * _Nullable json, NSError * _Nullable error) {
+        if (json && !error) {
+            [weakSelf syncCloudUserFromAuthJSON:json rawPassword:password completion:^(SCUserModel * _Nullable user) {
+                if (user) {
+                    [[SCSocialManager sharedManager] adoptAuthResponse:json];
+                    [weakSelf activateUser:user];
+                    if (completion) completion(user, nil);
+                } else if (completion) {
+                    completion(nil, @"保存账号失败，请重试");
+                }
+            }];
             return;
         }
-        if (![SCPasswordHasher verifyPassword:password salt:user.salt expectedHash:user.passwordHash]) {
-            if (completion) completion(nil, @"密码错误，请检查后重试");
+        if ([error.domain isEqualToString:SCSocialAPIErrorDomain] && error.code >= 400 && error.code < 500) {
+            if (completion) completion(nil, error.localizedDescription ?: @"登录失败");
             return;
         }
-        [weakSelf activateUser:user];
-        if (completion) completion(user, nil);
+        localLoginFallback();
     }];
 }
 
@@ -248,33 +294,73 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
-/// 演示账号一键登录：复用固定 SCDemoUserId，首次自动建档落盘
+/// 演示账号一键登录：优先连接 Go 后端 /api/v1/auth/demo，未启动则回退本地 WCDB
 - (void)loginAsDemoAccountWithCompletion:(void (^)(SCUserModel * _Nullable, NSString * _Nullable))completion {
     __weak typeof(self) weakSelf = self;
-    [[SCDatabaseManager sharedManager] fetchUserById:SCDemoUserId completion:^(SCUserModel * _Nullable existing) {
-        if (existing) {
-            [weakSelf activateUser:existing];
-            if (completion) completion(existing, nil);
-            return;
-        }
-        SCUserModel *demo = [[SCUserModel alloc] init];
-        demo.userId = SCDemoUserId;
-        demo.email = @"demo@spotify.local";
-        demo.nickname = @"Spotify 体验官";
-        demo.salt = [SCPasswordHasher generateRandomSalt];
-        demo.passwordHash = [SCPasswordHasher hashPassword:@"Spotify123" withSalt:demo.salt];
-        demo.isGuest = NO;
-        demo.createdAt = [[NSDate date] timeIntervalSince1970];
 
-        [[SCDatabaseManager sharedManager] saveUser:demo completion:^(BOOL ok) {
-            if (!ok) {
-                if (completion) completion(nil, @"演示账号初始化失败，请重试");
+    void (^localDemoFallback)(void) = ^{
+        [[SCDatabaseManager sharedManager] fetchUserById:SCDemoUserId completion:^(SCUserModel * _Nullable existing) {
+            if (existing) {
+                [weakSelf activateUser:existing];
+                if (completion) completion(existing, nil);
                 return;
             }
-            [weakSelf activateUser:demo];
-            if (completion) completion(demo, nil);
+            SCUserModel *demo = [[SCUserModel alloc] init];
+            demo.userId = SCDemoUserId;
+            demo.email = @"demo@spotify.local";
+            demo.nickname = @"Spotify 体验官";
+            demo.salt = [SCPasswordHasher generateRandomSalt];
+            demo.passwordHash = [SCPasswordHasher hashPassword:@"Spotify123" withSalt:demo.salt];
+            demo.isGuest = NO;
+            demo.createdAt = [[NSDate date] timeIntervalSince1970];
+
+            [[SCDatabaseManager sharedManager] saveUser:demo completion:^(BOOL ok) {
+                if (!ok) {
+                    if (completion) completion(nil, @"演示账号初始化失败，请重试");
+                    return;
+                }
+                [weakSelf activateUser:demo];
+                if (completion) completion(demo, nil);
+            }];
         }];
-    }]; 
+    };
+
+    [[SCSocialAPIClient sharedClient] demoLoginWithCompletion:^(NSDictionary * _Nullable json, NSError * _Nullable error) {
+        if (json && !error) {
+            [weakSelf syncCloudUserFromAuthJSON:json rawPassword:@"Spotify123" completion:^(SCUserModel * _Nullable user) {
+                if (user) {
+                    [[SCSocialManager sharedManager] adoptAuthResponse:json];
+                    [weakSelf activateUser:user];
+                    if (completion) completion(user, nil);
+                } else {
+                    localDemoFallback();
+                }
+            }];
+            return;
+        }
+        localDemoFallback();
+    }];
+}
+
+- (void)syncCloudUserFromAuthJSON:(NSDictionary *)json rawPassword:(NSString *)password completion:(void (^)(SCUserModel * _Nullable))completion {
+    NSDictionary *uDict = [json[@"user"] isKindOfClass:[NSDictionary class]] ? json[@"user"] : nil;
+    NSString *username = [uDict[@"username"] isKindOfClass:[NSString class]] ? uDict[@"username"] : @"demo_spotify";
+    NSString *nickname = [uDict[@"nickname"] isKindOfClass:[NSString class]] ? uDict[@"nickname"] : username;
+    NSString *email = [uDict[@"email"] isKindOfClass:[NSString class]] ? uDict[@"email"] : [NSString stringWithFormat:@"%@@local", username.lowercaseString];
+    NSString *localUserId = [NSString stringWithFormat:@"u_%@", username.lowercaseString];
+
+    SCUserModel *user = [[SCUserModel alloc] init];
+    user.userId = localUserId;
+    user.nickname = nickname;
+    user.email = email;
+    user.salt = [SCPasswordHasher generateRandomSalt];
+    user.passwordHash = [SCPasswordHasher hashPassword:(password ?: @"Spotify123") withSalt:user.salt];
+    user.isGuest = NO;
+    user.createdAt = [[NSDate date] timeIntervalSince1970];
+
+    [[SCDatabaseManager sharedManager] saveUser:user completion:^(BOOL ok) {
+        if (completion) completion(ok ? user : nil);
+    }];
 }
 /// 更新当前用户昵称并持久化到 WCDB
 - (void)updateNickname:(NSString *)nickname completion:(void (^)(BOOL))completion {
@@ -292,8 +378,9 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }];
 }
 
-/// 退出登录：仅清除内存态与 NSUserDefaults 登录标识，保留 WCDB 中的所有用户和游客数据
+/// 退出登录：清除内存态、NSUserDefaults 及云端实时连接，保留 WCDB 中的所有用户和游客数据
 - (void)logout {
+    [[SCSocialManager sharedManager] logoutCloudSession];
     self.currentUser = nil;
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kSCCurrentUserIdDefaultsKey];
     [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:nil];

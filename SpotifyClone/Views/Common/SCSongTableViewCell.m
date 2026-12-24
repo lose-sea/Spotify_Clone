@@ -14,6 +14,7 @@
 #import "../../Managers/SCLibraryManager.h"
 #import "../../Managers/SCMusicPlayerManager.h"
 #import "../../Managers/SCDownloadManager.h"
+#import "../../Managers/SCSocialManager.h"
 #import <Masonry/Masonry.h>
 #import <SDWebImage/SDWebImage.h>
 
@@ -191,6 +192,44 @@
                                             handler:^(__unused UIAlertAction *action) {
         [[SCDownloadManager sharedManager] downloadSong:song];
     }]];
+
+    // 社交会话激活时提供「分享给好友」与（在房中时）「加入一起听队列」
+    if ([SCSocialManager sharedManager].isCloudSessionActive) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"分享给好友"
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(__unused UIAlertAction *action) {
+            NSArray<SCSocialUser *> *friends = [SCSocialManager sharedManager].friends;
+            if (friends.count == 0) {
+                [SCToast showMessage:@"暂无好友，请先到「社交」添加好友"];
+                return;
+            }
+            UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"选择好友"
+                                                                          message:song.name
+                                                                   preferredStyle:UIAlertControllerStyleActionSheet];
+            picker.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            for (SCSocialUser *u in friends) {
+                [picker addAction:[UIAlertAction actionWithTitle:(u.nickname.length > 0 ? u.nickname : u.username)
+                                                           style:UIAlertActionStyleDefault
+                                                         handler:^(__unused UIAlertAction *a) {
+                    [[SCSocialManager sharedManager] shareSong:song toFriendId:u.userId completion:^(BOOL ok, NSString *err) {
+                        [SCToast showMessage:ok ? [NSString stringWithFormat:@"已分享给 %@", u.nickname] : (err ?: @"分享失败")];
+                    }];
+                }]];
+            }
+            [picker addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [viewController presentViewController:picker animated:YES completion:nil];
+        }]];
+
+        if ([SCSocialManager sharedManager].activeRoom) {
+            [sheet addAction:[UIAlertAction actionWithTitle:@"加入一起听队列"
+                                                      style:UIAlertActionStyleDefault
+                                                    handler:^(__unused UIAlertAction *action) {
+                [[SCSocialManager sharedManager] roomAddSongToQueue:song completion:^(NSError *err) {
+                    [SCToast showMessage:err ? err.localizedDescription : [NSString stringWithFormat:@"已将《%@》加入房间队列", song.name]];
+                }];
+            }]];
+        }
+    }
 
     // 仅在自建歌单详情页传入 removablePlaylistId 时才展示「从此歌单移除」选项
     if (removablePlaylistId.length > 0) {

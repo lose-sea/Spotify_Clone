@@ -16,6 +16,7 @@
 #import "../../Utils/SCURLHelper.h"
 #import "../../Utils/SCToast.h"
 #import "../../Services/SCAPIConstants.h"
+#import "../../Services/SCSocialAPIClient.h"
 #import "../../Managers/SCUserManager.h"
 #import "../../Managers/SCLibraryManager.h"
 #import "../../Managers/SCMusicPlayerManager.h"
@@ -183,6 +184,7 @@
     self.rows = @[
         @{@"title": @"当前账号", @"detail": u.isGuest ? @"游客模式（本地数据退出后保留）" : (u.email ?: @"未登录"), @"id": @"account"},
         @{@"title": @"本地网易云 API 地址", @"detail": [SCAPIConstants baseURLString], @"id": @"api"},
+        @{@"title": @"Go 社交后端地址（点击修改）", @"detail": [SCSocialAPIClient baseURLString], @"id": @"social_api"},
         @{@"title": @"主题外观", @"detail": @"Spotify 原生深色主题（#121212）", @"id": @"theme"},
         @{@"title": @"清理图片缓存", @"detail": cacheStr, @"id": @"cache"},
         @{@"title": @"关于 SpotifyClone", @"detail": @"v1.0 · Objective-C + Masonry + WCDB + AVPlayer", @"id": @"about"},
@@ -223,6 +225,26 @@
             [SCToast showMessage:@"已清理封面图片缓存"];
             [weakSelf reloadRows];
         }];
+    } else if ([rowId isEqualToString:@"social_api"]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"社交后端地址"
+                                                                       message:@"模拟器使用 http://localhost:8080；真机可填 http://<Mac局域网IP>:8080"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.text = [SCSocialAPIClient baseURLString];
+            tf.textColor = [SCTheme textPrimaryColor];
+            tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+            tf.autocorrectionType = UITextAutocorrectionTypeNo;
+        }];
+        __weak typeof(self) weakSelf = self;
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
+            NSString *val = alert.textFields.firstObject.text ?: @"";
+            [SCSocialAPIClient setBaseURLString:val];
+            [SCToast showMessage:@"已更新社交后端地址"];
+            [weakSelf reloadRows];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
     } else if ([rowId isEqualToString:@"logout"]) {
         if (self.onLogoutTap) self.onLogoutTap();
     }

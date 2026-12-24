@@ -5,8 +5,7 @@
 //  【架构定位】MVC - Controller 层（左侧滑出抽屉菜单实现）
 //  【视觉结构】严格对照用户实机截图（侧边抽屉视图）还原：
 //  - 顶部融合卡片（头像+用户名+查看个人资料 / 分割线 / + 添加账号）
-//  - 收听统计信息（附蓝色「全新」标签）、最近播放、你的更新、设置和隐私、下载内容
-//  - 圆形「活动（开启）」与「邀请好友」快捷圆标
+//  - 收听统计信息（附蓝色「全新」标签）、最近播放、下载内容、设置和隐私
 //  - 底部「消息 >」引导文案与「新消息」入口，最下方固定「退出登录」按钮
 //  【核心知识点】
 //  1. 底部固定栏 bottomBar + 中间 UIScrollView（关闭自动内边距调整 contentInsetAdjustmentBehavior）的经典抽屉布局
@@ -24,8 +23,6 @@
 
 /// 顶部个人资料卡片中的圆形首字母头像标签
 @property (nonatomic, strong) UILabel *avatarLabel;
-/// 中部「活动」圆环内的半透明头像标签
-@property (nonatomic, strong) UILabel *activityAvatarLabel;
 /// 用户昵称标签
 @property (nonatomic, strong) UILabel *nameLabel;
 /// 身份/个人资料副标题标签（区分游客与正式账号文案）
@@ -211,8 +208,9 @@
     UIStackView *menuStack = [[UIStackView alloc] initWithArrangedSubviews:@[
         [self buildRowWithIcon:@"chart.line.uptrend.xyaxis" title:@"收听统计信息" badge:@"全新" tag:91],
         [self buildRowWithIcon:@"clock.arrow.circlepath" title:@"最近播放" badge:nil tag:1],
-        [self buildRowWithIcon:@"megaphone" title:@"你的更新" badge:nil tag:92],
         [self buildRowWithIcon:@"arrow.down.circle" title:@"下载内容" badge:nil tag:2],
+        [self buildRowWithIcon:@"person.2" title:@"好友与动态" badge:nil tag:4],
+        [self buildRowWithIcon:@"headphones" title:@"一起听房间" badge:nil tag:5],
         [self buildRowWithIcon:@"gearshape" title:@"设置和隐私" badge:nil tag:3]
     ]];
     menuStack.axis = UILayoutConstraintAxisVertical;
@@ -224,93 +222,7 @@
         make.left.right.equalTo(content);
     }];
 
-    // 3. 圆形「活动（开启）」与「邀请好友」区域
-    UIView *socialCirclesRow = [[UIView alloc] init];
-    [content addSubview:socialCirclesRow];
-    [socialCirclesRow mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(menuStack.mas_bottom).offset(20.0);
-        make.left.equalTo(content).offset(20.0);
-        make.right.equalTo(content).offset(-20.0);
-        make.height.mas_equalTo(106.0);
-    }];
-
-    UIView *activityRing = [[UIView alloc] init];
-    activityRing.layer.cornerRadius = 31.0;
-    activityRing.layer.borderWidth = 2.0;
-    activityRing.layer.borderColor = [SCTheme textSecondaryColor].CGColor;
-
-    _activityAvatarLabel = [[UILabel alloc] init];
-    _activityAvatarLabel.backgroundColor = [SCTheme colorWithHex:0x6E4A36 alpha:1.0];
-    _activityAvatarLabel.textColor = [SCTheme textPrimaryColor];
-    _activityAvatarLabel.font = [UIFont systemFontOfSize:22.0 weight:UIFontWeightBold];
-    _activityAvatarLabel.textAlignment = NSTextAlignmentCenter;
-    _activityAvatarLabel.layer.cornerRadius = 26.0;
-    _activityAvatarLabel.clipsToBounds = YES;
-    [activityRing addSubview:_activityAvatarLabel];
-    [_activityAvatarLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.center.equalTo(activityRing);
-        make.size.mas_equalTo(CGSizeMake(52.0, 52.0));
-    }];
-
-    UILabel *actTitle = [[UILabel alloc] init];
-    actTitle.text = @"活动";
-    actTitle.font = [SCTheme subheadlineBoldFont];
-    actTitle.textColor = [SCTheme textPrimaryColor];
-    actTitle.textAlignment = NSTextAlignmentCenter;
-
-    UILabel *actSub = [[UILabel alloc] init];
-    actSub.text = @"开启";
-    actSub.font = [SCTheme captionFont];
-    actSub.textColor = [SCTheme textSecondaryColor];
-    actSub.textAlignment = NSTextAlignmentCenter;
-
-    UIControl *inviteBtn = [[UIControl alloc] init];
-    inviteBtn.backgroundColor = [SCTheme cardColor];
-    inviteBtn.layer.cornerRadius = 28.0;
-    [inviteBtn addTarget:self action:@selector(handleUnsupportedFeature) forControlEvents:UIControlEventTouchUpInside];
-    UIImageView *invPlus = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]];
-    invPlus.tintColor = [SCTheme textPrimaryColor];
-    [inviteBtn addSubview:invPlus];
-    [invPlus mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.center.equalTo(inviteBtn);
-        make.size.mas_equalTo(CGSizeMake(22.0, 22.0));
-    }];
-
-    UILabel *invTitle = [[UILabel alloc] init];
-    invTitle.text = @"邀请好友";
-    invTitle.font = [SCTheme subheadlineBoldFont];
-    invTitle.textColor = [SCTheme textPrimaryColor];
-    invTitle.textAlignment = NSTextAlignmentCenter;
-
-    [socialCirclesRow addSubview:activityRing];
-    [socialCirclesRow addSubview:actTitle];
-    [socialCirclesRow addSubview:actSub];
-    [socialCirclesRow addSubview:inviteBtn];
-    [socialCirclesRow addSubview:invTitle];
-
-    [activityRing mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.top.equalTo(socialCirclesRow);
-        make.size.mas_equalTo(CGSizeMake(62.0, 62.0));
-    }];
-    [actTitle mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(activityRing.mas_bottom).offset(6.0);
-        make.centerX.equalTo(activityRing);
-    }];
-    [actSub mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(actTitle.mas_bottom).offset(2.0);
-        make.centerX.equalTo(activityRing);
-    }];
-    [inviteBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(activityRing.mas_right).offset(28.0);
-        make.centerY.equalTo(activityRing);
-        make.size.mas_equalTo(CGSizeMake(56.0, 56.0));
-    }];
-    [invTitle mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(actTitle);
-        make.centerX.equalTo(inviteBtn);
-    }];
-
-    // 4. 底部「消息 >」区域（1:1 对齐截图）
+    // 3. 底部「消息 >」区域
     UILabel *msgHeader = [[UILabel alloc] init];
     msgHeader.text = @"消息  >";
     msgHeader.font = [SCTheme sectionTitleFont];
@@ -319,7 +231,7 @@
     UIButton *composeTopBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     [composeTopBtn setImage:[UIImage systemImageNamed:@"square.and.pencil"] forState:UIControlStateNormal];
     composeTopBtn.tintColor = [SCTheme textPrimaryColor];
-    [composeTopBtn addTarget:self action:@selector(handleUnsupportedFeature) forControlEvents:UIControlEventTouchUpInside];
+    [composeTopBtn addTarget:self action:@selector(handleMessagesTap) forControlEvents:UIControlEventTouchUpInside];
 
     UILabel *msgDesc = [[UILabel alloc] init];
     msgDesc.text = @"直接在 Spotify 上与好友分享你的心头好。";
@@ -328,7 +240,7 @@
     msgDesc.numberOfLines = 2;
 
     UIControl *newMsgRow = [[UIControl alloc] init];
-    [newMsgRow addTarget:self action:@selector(handleUnsupportedFeature) forControlEvents:UIControlEventTouchUpInside];
+    [newMsgRow addTarget:self action:@selector(handleMessagesTap) forControlEvents:UIControlEventTouchUpInside];
 
     UIView *msgCircle = [[UIView alloc] init];
     msgCircle.backgroundColor = [SCTheme cardColor];
@@ -356,7 +268,7 @@
     [content addSubview:newMsgRow];
 
     [msgHeader mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(socialCirclesRow.mas_bottom).offset(20.0);
+        make.top.equalTo(menuStack.mas_bottom).offset(20.0);
         make.left.equalTo(content).offset(20.0);
     }];
     [composeTopBtn mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -449,11 +361,9 @@
     SCUserModel *user = [SCUserManager sharedManager].currentUser;
     NSString *initial = user ? [user avatarInitial] : @"G";
     self.avatarLabel.text = initial;
-    self.activityAvatarLabel.text = initial;
     // 游客使用暖棕色调头像，正式登录用户使用品牌蓝头像，便于用户一眼识别当前身份
     UIColor *avatarColor = user.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
     self.avatarLabel.backgroundColor = avatarColor;
-    self.activityAvatarLabel.backgroundColor = [avatarColor colorWithAlphaComponent:0.55];
     self.nameLabel.text = user.nickname.length > 0 ? user.nickname : @"游客 (Guest)";
     self.roleLabel.text = user.isGuest ? @"游客身份 · 查看个人资料" : @"查看个人资料";
 }
@@ -465,19 +375,26 @@
     if (self.onMenuAction) self.onMenuAction(SCDrawerMenuActionProfile);
 }
 
-/// 根据菜单行 tag 分发真实页面路由或弹出暂未支持 Toast 提示
+/// 根据菜单行 tag 分发真实页面路由
 - (void)handleRowTapped:(UIControl *)sender {
-    if (sender.tag == 1 && self.onMenuAction) {
+    if (sender.tag == 91 && self.onMenuAction) {
+        self.onMenuAction(SCDrawerMenuActionListeningStats);
+    } else if (sender.tag == 1 && self.onMenuAction) {
         self.onMenuAction(SCDrawerMenuActionRecentPlays);
     } else if (sender.tag == 2 && self.onMenuAction) {
         self.onMenuAction(SCDrawerMenuActionDownloads);
     } else if (sender.tag == 3 && self.onMenuAction) {
         self.onMenuAction(SCDrawerMenuActionSettings);
-    } else if (sender.tag == 91) {
-        [SCToast showMessage:@"收听统计信息暂未支持"];
-    } else if (sender.tag == 92) {
-        [SCToast showMessage:@"你的更新动态暂未支持"];
+    } else if (sender.tag == 4 && self.onMenuAction) {
+        self.onMenuAction(SCDrawerMenuActionFriends);
+    } else if (sender.tag == 5 && self.onMenuAction) {
+        self.onMenuAction(SCDrawerMenuActionListenRooms);
     }
+}
+
+/// 点击「消息 / 新消息」进入私信会话列表
+- (void)handleMessagesTap {
+    if (self.onMenuAction) self.onMenuAction(SCDrawerMenuActionMessages);
 }
 
 /// 点击「添加账号」占位提示

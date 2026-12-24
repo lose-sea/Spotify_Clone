@@ -20,6 +20,9 @@ typedef NS_ENUM(NSInteger, SCDrawerMenuAction) {
     SCDrawerMenuActionRecentPlays,     ///< 点击「最近播放」菜单行
     SCDrawerMenuActionDownloads,       ///< 点击「下载内容」菜单行
     SCDrawerMenuActionSettings,        ///< 点击「设置和隐私」菜单行
+    SCDrawerMenuActionMessages,        ///< 点击「消息 / 新消息」入口
+    SCDrawerMenuActionFriends,         ///< 点击「好友与动态」入口
+    SCDrawerMenuActionListenRooms,     ///< 点击「一起听房间」入口
     SCDrawerMenuActionLogout           ///< 点击底部「退出登录」按钮
 };
 

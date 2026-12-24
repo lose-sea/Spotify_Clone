@@ -16,7 +16,11 @@
 #import "../Controllers/Main/SCMainTabBarController.h"
 #import "../Controllers/Download/SCDownloadViewController.h"
 #import "../Controllers/Settings/SCSecondaryPages.h"
+#import "../Controllers/Social/SCFriendsViewController.h"
+#import "../Controllers/Social/SCChatViewController.h"
+#import "../Controllers/Social/SCListenRoomViewController.h"
 #import "../Managers/SCUserManager.h"
+#import "../Managers/SCSocialManager.h"
 #import "../Managers/SCLibraryManager.h"
 #import "../Managers/SCMusicPlayerManager.h"
 #import "../Database/SCDatabaseManager.h"
@@ -154,6 +158,27 @@
                 [weakTab pushViewControllerInActiveTab:settingsVC];
                 break;
             }
+            case SCDrawerMenuActionMessages:
+                if ([SCSocialManager sharedManager].isCloudSessionActive) {
+                    [weakTab pushViewControllerInActiveTab:[[SCConversationsViewController alloc] init]];
+                } else {
+                    [SCToast showMessage:@"请先连接 Go 社交后端并使用正式/演示账号登录"];
+                }
+                break;
+            case SCDrawerMenuActionFriends:
+                if ([SCSocialManager sharedManager].isCloudSessionActive) {
+                    [weakTab pushViewControllerInActiveTab:[[SCFriendsViewController alloc] init]];
+                } else {
+                    [SCToast showMessage:@"请先连接 Go 社交后端并使用正式/演示账号登录"];
+                }
+                break;
+            case SCDrawerMenuActionListenRooms:
+                if ([SCSocialManager sharedManager].isCloudSessionActive) {
+                    [weakTab pushViewControllerInActiveTab:[[SCRoomsLobbyViewController alloc] init]];
+                } else {
+                    [SCToast showMessage:@"请先连接 Go 社交后端并使用正式/演示账号登录"];
+                }
+                break;
             case SCDrawerMenuActionLogout:
                 performLogout();
                 break;
