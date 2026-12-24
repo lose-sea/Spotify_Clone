@@ -9,7 +9,7 @@
 //  - 核心布局：严格使用 UICollectionView + UICollectionViewCompositionalLayout 实现多风格混排
 //    （2 列快捷歌单网格、连续横滑卡片、三连头像电台卡、关注中单列发布大卡片与底部加载更多 Footer）。
 //  - 顶部交互：固定用户头像（触发 onAvatarTap 呼出侧边抽屉）+ 联动筛选胶囊
-//    （全部 / [音乐 → 弹簧展开 关注中] / 播客 / 有声书）。
+//    （全部 / [音乐 → 弹簧展开 关注中] / 专辑）。
 //  - 主要调用方：SCMainTabBarController（装配进 UINavigationController 并注入 onAvatarTap）。
 //  - 主要被调用方：SCMusicService、SCLibraryManager、SCMusicPlayerManager、SCUserManager 及各详情页控制器。
 //

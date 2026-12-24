@@ -62,7 +62,7 @@ typedef NS_ENUM(NSInteger, SCHomeMoreSectionStyle) {
 /// @note 允许部分接口失败时的优雅降级：仅当 5 个接口全部失败时才通过 error 回调报错
 + (void)fetchHomeFeedWithCompletion:(void (^)(SCHomeFeedPayload * _Nullable payload, NSError * _Nullable error))completion;
 
-/// 首页上拉分页加载更多分区（filterIndex: 0=全部[最多6页], 1=音乐[最多4页]）
+/// 首页上拉分页加载更多分区（filterIndex: 0=全部[最多6页], 1=音乐[最多4页], 3=专辑[最多4页]）
 /// @note 内部通过预分配槽位数组 + @synchronized 保证异步并发响应后分区顺序严格稳定
 + (void)fetchHomeMoreSectionsForPage:(NSInteger)page
                          filterIndex:(NSInteger)filterIndex

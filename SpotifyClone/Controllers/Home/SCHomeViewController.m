@@ -7,7 +7,7 @@
 //    数据来源分为两条链路：
 //    1) 在线推荐流：SCMusicService 拉取首页基础载荷（SCHomeFeedPayload）及按 Tab 隔离的分页扩展分区（SCHomeMoreSection）；
 //    2) 本地关注聚合：SCLibraryManager 从 WCDB 读取当前用户已关注的艺人列表，再并发请求艺人热门单曲做交替去重合并。
-//  - 顶部头像 + 联动胶囊栏（全部 / [音乐 → 弹簧展开 关注中] / 播客 / 有声书）
+//  - 顶部头像 + 联动胶囊栏（全部 / [音乐 → 弹簧展开 关注中] / 专辑）
 //  - 「全部」综合发现流：6 卡快捷网格 → 开始收听（3 行横向分页歌曲列）→ 猜你喜欢 → 推荐电台 → 你最爱的艺人 → 收录你喜爱歌曲的专辑
 //  - 「音乐」音乐专属流：2 卡榜单快捷区 → 听点不一样的（新歌横滑卡）→ 新碟首发 → 热门音乐榜单 → 你喜欢的艺人 → 音乐精选歌单
 //  - 「关注中」单列最新发布彩色大卡片：优先拉取 WCDB 已关注艺人的热门单曲，未关注时回退最新推荐新歌
@@ -88,7 +88,7 @@ static NSString *const SCHomeGlobalFooterKind = @"SCHomeGlobalFooter";
         self.statusLabel.text = @"正在为你发现更多音乐...";
     } else if (hasMore) {
         [self.spinner stopAnimating];
-        self.statusLabel.text = @"继续下滑，探索更多精选歌单";
+        self.statusLabel.text = @"继续下滑，探索更多精选内容";
     } else {
         [self.spinner stopAnimating];
         self.statusLabel.text = @"— 已为你呈现全部精选内容 —";
@@ -116,7 +116,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 @property (nonatomic, strong) UIView *topHeaderView;
 /// 左上角用户头像按钮（显示首字母，点击触发 onAvatarTap 打开抽屉）
 @property (nonatomic, strong) UIButton *avatarButton;
-/// 顶部胶囊横向滚动容器（保证小屏下「全部/音乐/关注中/播客/有声书」可顺滑横滑）
+/// 顶部胶囊横向滚动容器（保证小屏下「全部/音乐/关注中/专辑」可顺滑横滑）
 @property (nonatomic, strong) UIScrollView *chipScrollView;
 /// 盛放各顶级胶囊按钮及 musicGroupContainer 的水平栈视图
 @property (nonatomic, strong) UIStackView *chipStackView;
@@ -129,13 +129,11 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 @property (nonatomic, strong) UIButton *musicChipButton;
 /// 「关注中」二级胶囊按钮（tag = 2，仅在选中音乐或关注中时展开显示）
 @property (nonatomic, strong) UIButton *followingChipButton;
-/// 「播客」胶囊按钮（tag = 3，点击弹出暂未支持毛玻璃提示，不改变当前筛选态）
-@property (nonatomic, strong) UIButton *podcastChipButton;
-/// 「有声书」胶囊按钮（tag = 4，点击弹出暂未支持毛玻璃提示，不改变当前筛选态）
-@property (nonatomic, strong) UIButton *audiobookChipButton;
+/// 「专辑」胶囊按钮（tag = 3，切换到专辑专属筛选流并支持分页加载区域/流派专辑）
+@property (nonatomic, strong) UIButton *albumChipButton;
 
-/// 当前激活的内容筛选下标：0=全部, 1=音乐, 2=关注中（播客/有声书不切换该值）
-@property (nonatomic, assign) NSInteger selectedFilterIndex; // 0:全部 1:音乐 2:关注中
+/// 当前激活的内容筛选下标：0=全部, 1=音乐, 2=关注中, 3=专辑
+@property (nonatomic, assign) NSInteger selectedFilterIndex; // 0:全部 1:音乐 2:关注中 3:专辑
 
 /// 首页主列表（使用 UICollectionViewCompositionalLayout）
 @property (nonatomic, strong) UICollectionView *collectionView;
@@ -257,8 +255,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     self.allChipButton       = [self buildChipButtonWithTitle:@"全部" tag:0];
     self.musicChipButton     = [self buildChipButtonWithTitle:@"音乐" tag:1];
     self.followingChipButton = [self buildChipButtonWithTitle:@"关注中" tag:2];
-    self.podcastChipButton   = [self buildChipButtonWithTitle:@"播客" tag:3];
-    self.audiobookChipButton = [self buildChipButtonWithTitle:@"有声书" tag:4];
+    self.albumChipButton     = [self buildChipButtonWithTitle:@"专辑" tag:3];
 
     // 将「音乐」与「关注中」放进同一圆角裁剪容器，借助 UIStackView 对 hidden 子视图的自动折叠特性实现二级胶囊展开动画
     self.musicGroupContainer = [[UIView alloc] init];
@@ -277,8 +274,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 
     [self.chipStackView addArrangedSubview:self.allChipButton];
     [self.chipStackView addArrangedSubview:self.musicGroupContainer];
-    [self.chipStackView addArrangedSubview:self.podcastChipButton];
-    [self.chipStackView addArrangedSubview:self.audiobookChipButton];
+    [self.chipStackView addArrangedSubview:self.albumChipButton];
 
     [self.topHeaderView mas_makeConstraints:^(MASConstraintMaker *make) {
         // 严格贴合安全区顶部，避免刘海/灵动岛遮挡
@@ -329,6 +325,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     BOOL isAll       = (self.selectedFilterIndex == 0);
     BOOL isMusic     = (self.selectedFilterIndex == 1);
     BOOL isFollowing = (self.selectedFilterIndex == 2);
+    BOOL isAlbum     = (self.selectedFilterIndex == 3);
     // 只要选中「音乐」或「关注中」，外层容器就保持展开以露出「关注中」二级胶囊
     BOOL showFollowing = (isMusic || isFollowing);
 
@@ -347,10 +344,8 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         self.followingChipButton.backgroundColor = [UIColor clearColor];
         [self.followingChipButton setTitleColor:(isFollowing ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
 
-        self.podcastChipButton.backgroundColor = [SCTheme cardColor];
-        [self.podcastChipButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
-        self.audiobookChipButton.backgroundColor = [SCTheme cardColor];
-        [self.audiobookChipButton setTitleColor:[SCTheme textPrimaryColor] forState:UIControlStateNormal];
+        self.albumChipButton.backgroundColor = isAlbum ? [SCTheme brandGreenColor] : [SCTheme cardColor];
+        [self.albumChipButton setTitleColor:(isAlbum ? [SCTheme pureBlackColor] : [SCTheme textPrimaryColor]) forState:UIControlStateNormal];
 
         // 必须在动画闭包内强制刷新布局，Auto Layout 约束变化才会参与弹簧帧动画
         [self.topHeaderView layoutIfNeeded];
@@ -631,6 +626,9 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         strongSelf.lastLoadMoreErrorTime = 0;
         strongSelf.feed = payload;
         [strongSelf rebuildSections];
+        if (strongSelf.selectedFilterIndex == 3) {
+            [strongSelf loadMoreSections];
+        }
     }];
     [self loadFollowedArtistsAndSongs];
 }
@@ -725,7 +723,10 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
             [secs addObject:@(SCHomeSectionTypeFollowingReleases)];
         }
     } else if (self.feed) {
-        if (self.selectedFilterIndex == 1) {
+        if (self.selectedFilterIndex == 3) {
+            // 「专辑」Tab：本周新碟精选（后续自动/上拉分页拉取华语、欧美、日语、韩语及流派专辑）
+            if (self.feed.latestAlbums.count > 0)                    [secs addObject:@(SCHomeSectionTypeFavoriteAlbums)];
+        } else if (self.selectedFilterIndex == 1) {
             // 「音乐」Tab：2 卡榜单快捷区 → 听点不一样的 → 新碟首发 → 热门音乐榜单 → 你喜欢的艺人 → 音乐精选歌单
             if ([self shortcutPlaylistsForCurrentFilter].count >= 2) [secs addObject:@(SCHomeSectionTypeShortcutGrid)];
             if (self.feed.listenSongs.count > 0)                     [secs addObject:@(SCHomeSectionTypeTodayPicks)];
@@ -756,12 +757,12 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     [self updateFooterState];
 }
 
-/// 分页加载更多推荐分区（「全部 / 音乐」各自独立维护页码、缓存与加载中锁）
+/// 分页加载更多推荐分区（「全部 / 音乐 / 专辑」各自独立维护页码、缓存与加载中锁）
 /// @note 局部增量插入细节：使用 [UIView performWithoutAnimation:] 包裹 performBatchUpdates:insertSections:
 ///       避免整页闪烁或触发隐式动画；若切换 Tab 导致当前 section 数与预期不一致，则兜底调用 reloadData 防止越界崩溃
 - (void)loadMoreSections {
     NSInteger filterIndex = self.selectedFilterIndex;
-    if (filterIndex == 2 || self.activeSections.count == 0) return;
+    if (filterIndex == 2 || !self.feed || (filterIndex != 3 && self.activeSections.count == 0)) return;
 
     NSNumber *key = @(filterIndex);
     BOOL hasMore = self.hasMoreByFilter[key] ? self.hasMoreByFilter[key].boolValue : YES;
@@ -827,7 +828,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 
 /// 同步全局底部加载 Footer 的显示状态与文案
 - (void)updateFooterState {
-    if (self.selectedFilterIndex == 2 || self.activeSections.count == 0) {
+    if (self.selectedFilterIndex == 2 || !self.feed || (self.selectedFilterIndex != 3 && self.activeSections.count == 0)) {
         [self.footerView configureLoading:NO hasMore:NO visible:NO];
         return;
     }
@@ -845,21 +846,15 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 }
 
 /// 顶部筛选胶囊点击状态机：
-/// - 播客(3) / 有声书(4)：拦截并弹出深色毛玻璃「暂未支持」弹窗，不改变当前首页选中态与内容；
 /// - 关注中(2) 再次点击：回退到「音乐(1)」；
 /// - 音乐(1) 再次点击：回退到「全部(0)」并收起「关注中」二级胶囊；
+/// - 专辑(3) 再次点击：回退到「全部(0)」；
 /// - 全部(0) 再次点击：无操作。
 - (void)handleChipTapped:(UIButton *)sender {
-    if (sender.tag == 3 || sender.tag == 4) {
-        NSString *name = (sender.tag == 3) ? @"播客" : @"有声书";
-        [self presentFrostedUnsupportedAlertForChannel:name];
-        return;
-    }
-
     NSInteger targetIndex = sender.tag;
     if (self.selectedFilterIndex == targetIndex) {
         if (targetIndex == 2) targetIndex = 1;
-        else if (targetIndex == 1) targetIndex = 0;
+        else if (targetIndex == 1 || targetIndex == 3) targetIndex = 0;
         else return;
     }
     self.selectedFilterIndex = targetIndex;
@@ -867,17 +862,9 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     [self rebuildSections];
     // 切换筛选视图后平滑滚回顶部（注意扣除 top contentInset 以对齐初始位置）
     [self.collectionView setContentOffset:CGPointMake(0, -self.collectionView.contentInset.top) animated:YES];
-}
-
-/// 原生深色毛玻璃警示框（保持当前首页不清空）
-/// @note 通过 overrideUserInterfaceStyle = UIUserInterfaceStyleDark 强制系统 Alert 采用深色毛玻璃材质，匹配 Spotify 暗色主题
-- (void)presentFrostedUnsupportedAlertForChannel:(NSString *)channelName {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"「%@」暂未支持", channelName]
-                                                                   message:@"当前版本仅支持音乐，欢迎继续畅听推荐歌曲。"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    if (self.selectedFilterIndex == 3 && self.visibleExtraSections.count == 0) {
+        [self loadMoreSections];
+    }
 }
 
 #pragma mark - UICollectionViewDataSource
@@ -1071,9 +1058,16 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
         case SCHomeSectionTypeRadioPicks:
             [header configureWithTitle:@"推荐电台" subtitle:nil actionTitle:nil];
             break;
-        case SCHomeSectionTypeFavoriteAlbums:
-            [header configureWithTitle:(isMusicMode ? @"新碟首发" : @"收录你喜爱歌曲的专辑") subtitle:nil actionTitle:nil];
+        case SCHomeSectionTypeFavoriteAlbums: {
+            NSString *albumTitle = @"收录你喜爱歌曲的专辑";
+            if (isMusicMode) {
+                albumTitle = @"新碟首发";
+            } else if (self.selectedFilterIndex == 3) {
+                albumTitle = @"本周新碟精选";
+            }
+            [header configureWithTitle:albumTitle subtitle:nil actionTitle:nil];
             break;
+        }
         case SCHomeSectionTypeMusicCharts:
             [header configureWithTitle:@"热门音乐榜单" subtitle:nil actionTitle:nil];
             break;
@@ -1100,7 +1094,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 
 /// 监听纵向滚动位置：距底部 280pt 以内时触发无限滚动分页加载（含防重入与失败 3 秒冷却保护）
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-    if (self.selectedFilterIndex == 2 || self.activeSections.count == 0) {
+    if (self.selectedFilterIndex == 2 || !self.feed || (self.selectedFilterIndex != 3 && self.activeSections.count == 0)) {
         return;
     }
     NSNumber *key = @(self.selectedFilterIndex);

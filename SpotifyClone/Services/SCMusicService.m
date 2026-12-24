@@ -115,7 +115,7 @@
                         // 2. 告知首页是否还有下一页, 为 NO 时停止下滑加载
                         // 3. 当本页所有的请求全部失败之后传出错误
                         completion:(void (^)(NSArray<SCHomeMoreSection *> * _Nullable, BOOL, NSError * _Nullable))completion {
-    // 依据顶部 Chip 筛选条件限制最大页数与每页并发分区数（0=全部，1=音乐）
+    // 依据顶部 Chip 筛选条件限制最大页数与每页并发分区数（0=全部，1=音乐，3=专辑）
     NSInteger maxPage = 0;
     NSInteger slotCount = 0;
     // 按页码编排各主题分区，覆盖多元曲风与卡片形态
@@ -123,6 +123,9 @@
         maxPage = 6;
         slotCount = 3;
     } else if (filterIndex == 1) {
+        maxPage = 4;
+        slotCount = 2;
+    } else if (filterIndex == 3) {
         maxPage = 4;
         slotCount = 2;
     }
@@ -240,6 +243,30 @@
         }];
     };
 
+    // 局部辅助 Block 5：按关键词搜索真实专辑分区（用于「专辑」Tab 后续分页）
+    void (^loadSearchAlbums)(NSInteger, NSString *, NSString *) = ^(NSInteger idx, NSString *title, NSString *keyword) {
+        dispatch_group_enter(group);
+        NSDictionary *params = @{@"keywords": keyword ?: @"", @"type": @10, @"limit": @10};
+        [[SCNetworkManager sharedManager] GET:SCAPIPathCloudSearch parameters:params success:^(NSDictionary *res) {
+            NSDictionary *resultDic = [res[@"result"] isKindOfClass:[NSDictionary class]] ? res[@"result"] : nil;
+            NSArray<SCAlbumModel *> *albums = [NSArray yy_modelArrayWithClass:[SCAlbumModel class] json:resultDic[@"albums"]] ?: @[];
+            if (albums.count > 10) {
+                albums = [albums subarrayWithRange:NSMakeRange(0, 10)];
+            }
+            if (albums.count > 0) {
+                SCHomeMoreSection *sec = [[SCHomeMoreSection alloc] init];
+                sec.title = title;
+                sec.style = SCHomeMoreSectionStyleAlbum;
+                sec.items = albums;
+                @synchronized (slots) { slots[idx] = sec; }
+            }
+            dispatch_group_leave(group);
+        } failure:^(NSError *error) {
+            recordError(error);
+            dispatch_group_leave(group);
+        }];
+    };
+
     // 按页码编排各主题分区，覆盖多元曲风与卡片形态
     if (filterIndex == 0) {
         if (page == 1) {
@@ -267,7 +294,7 @@
             loadPlaylistCat(1, @"夜晚与微醺", @"夜晚");
             loadPlaylistCat(2, @"运动与燃脂", @"运动");
         }
-    } else {
+    } else if (filterIndex == 1) {
         if (page == 1) {
             loadPlaylistCat(0, @"民谣与木吉他", @"民谣");
             loadPlaylistCat(1, @"电子节拍空间", @"电子");
@@ -280,6 +307,20 @@
         } else {
             loadPlaylistCat(0, @"轻音乐与放松", @"轻音乐");
             loadPlaylistCat(1, @"古风国韵精选", @"古风");
+        }
+    } else if (filterIndex == 3) {
+        if (page == 1) {
+            loadAlbums(0, @"华语新碟", @"ZH");
+            loadAlbums(1, @"欧美新碟", @"EA");
+        } else if (page == 2) {
+            loadAlbums(0, @"日语专辑", @"JP");
+            loadAlbums(1, @"韩语专辑", @"KR");
+        } else if (page == 3) {
+            loadSearchAlbums(0, @"流行热播专辑", @"流行");
+            loadSearchAlbums(1, @"摇滚与独立专辑", @"摇滚");
+        } else {
+            loadSearchAlbums(0, @"民谣与治愈专辑", @"民谣");
+            loadSearchAlbums(1, @"影视原声专辑", @"影视原声");
         }
     }
 
