@@ -84,6 +84,8 @@ FOUNDATION_EXPORT NSNotificationName const SCSocialRoomChatDidReceiveNotificatio
 
 /// 基于服务器时钟偏移推算当前房间理论播放进度（秒）
 - (NSTimeInterval)expectedActiveRoomPositionSeconds;
+/// 当前一起听曲目的真实可播时长（秒）：VIP 试听歌曲以实际试听片段时长（通常 30 秒）为上限，而非完整歌曲元数据时长
+- (NSTimeInterval)effectiveActiveRoomDurationSeconds;
 
 @end
 

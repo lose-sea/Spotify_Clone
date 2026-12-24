@@ -732,7 +732,14 @@
 
     BOOL wsOK = [SCRealtimeClient sharedClient].isConnected;
     double offset = [SCRealtimeClient sharedClient].clockOffsetMs;
-    self.syncBadgeLabel.text = wsOK ? [NSString stringWithFormat:@"● 实时同步中（偏移 %.0fms）", offset] : @"○ 重连中...";
+    NSString *baseBadge = wsOK ? [NSString stringWithFormat:@"● 实时同步中（偏移 %.0fms）", offset] : @"○ 重连中...";
+    SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
+    if (tr.songId.length > 0 && [player.currentSong.songId isEqualToString:tr.songId] && player.currentSong.isTrial) {
+        NSTimeInterval trialSec = player.currentSong.trialEndSeconds > 0 ? player.currentSong.trialEndSeconds : 30.0;
+        self.syncBadgeLabel.text = [NSString stringWithFormat:@"%@ · VIP 试听版（%.0f秒）", baseBadge, trialSec];
+    } else {
+        self.syncBadgeLabel.text = baseBadge;
+    }
     self.syncBadgeLabel.textColor = wsOK ? [SCTheme brandGreenColor] : [SCTheme textMutedColor];
 
     [self updateProgressUI];
@@ -753,11 +760,12 @@
 - (void)updateProgressUI {
     SCSocialRoom *room = [SCSocialManager sharedManager].activeRoom;
     if (!room || self.isDraggingSlider) return;
-    NSTimeInterval dur = room.currentTrack.durationMs > 0 ? room.currentTrack.durationMs / 1000.0 : [SCMusicPlayerManager sharedManager].duration;
+    NSTimeInterval dur = [[SCSocialManager sharedManager] effectiveActiveRoomDurationSeconds];
     NSTimeInterval cur = [[SCSocialManager sharedManager] expectedActiveRoomPositionSeconds];
     if (dur > 0) {
+        cur = MIN(cur, dur);
         self.progressSlider.maximumValue = (float)dur;
-        self.progressSlider.value = (float)MIN(cur, dur);
+        self.progressSlider.value = (float)cur;
     } else {
         self.progressSlider.maximumValue = 1.0;
         self.progressSlider.value = 0;

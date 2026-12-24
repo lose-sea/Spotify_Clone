@@ -59,6 +59,9 @@ typedef NS_ENUM(NSInteger, SCPlaybackState) {
 /// 标记当前播放是否直接命中了沙盒离线文件（供 UI 展示“已下载/离线播放”标识）
 @property (nonatomic, assign, readonly) BOOL isPlayingOfflineFile;
 
+/// 当前曲目自然播完时的外部拦截回调（返回 YES 表示由外部接管，例如一起听房间同步切歌或暂停，不再执行本地单曲队列回绕）
+@property (nonatomic, copy, nullable) BOOL (^onCurrentTrackDidFinish)(SCSongModel *song);
+
 /// 使用指定歌单/列表替换当前队列并从 startIndex 开始播放
 - (void)playSongs:(NSArray<SCSongModel *> *)songs startIndex:(NSInteger)index;
 /// 单曲播放（内部将队列重置为仅包含该曲目的单元素列表）

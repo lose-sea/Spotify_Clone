@@ -36,6 +36,7 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 @property (nonatomic, assign) BOOL isApplyingRemoteRoomState;
 @property (nonatomic, assign) NSTimeInterval pendingSeekSeconds;
 @property (nonatomic, copy, nullable) NSString *pendingSeekSongId;
+@property (nonatomic, assign) int64_t lastAutoEndedStateVersion;
 @property (nonatomic, strong, nullable) NSTimer *driftTimer;
 @property (nonatomic, strong, nullable) NSTimer *nowPlayingDebounceTimer;
 @end
@@ -61,11 +62,19 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
         _conversations = @[];
         _rooms = @[];
         _activeRoomMessages = @[];
+        _lastAutoEndedStateVersion = -1;
         _incognitoListening = [[NSUserDefaults standardUserDefaults] boolForKey:kSCSocialIncognitoKey];
 
         __weak typeof(self) weakSelf = self;
         [SCSocialAPIClient sharedClient].onTokensUpdated = ^(NSString *accessToken, NSString *refreshToken) {
             [weakSelf saveTokens:accessToken refresh:refreshToken];
+        };
+        [SCMusicPlayerManager sharedManager].onCurrentTrackDidFinish = ^BOOL(SCSongModel *song) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.activeRoom) return NO;
+            if (![strongSelf.activeRoom.currentTrack.songId isEqualToString:song.songId]) return NO;
+            [strongSelf handleActiveRoomTrackDidReachEnd];
+            return YES;
         };
 
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -469,6 +478,7 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 
 - (void)activateRoom:(SCSocialRoom *)room shouldSyncPlayback:(BOOL)sync {
     self.activeRoom = room;
+    self.lastAutoEndedStateVersion = -1;
     [[SCRealtimeClient sharedClient] sendEvent:@"room.subscribe" data:@{@"roomId": @(room.roomId)}];
     [self startDriftTimer];
     [self refreshRoomsWithCompletion:nil];
@@ -492,6 +502,7 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
     SCSocialRoom *room = self.activeRoom;
     [self stopDriftTimer];
     self.pendingSeekSongId = nil;
+    self.lastAutoEndedStateVersion = -1;
     self.activeRoom = nil;
     self.activeRoomMessages = @[];
 
@@ -530,7 +541,12 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 - (void)roomTogglePlayPauseWithCompletion:(nullable void (^)(NSError * _Nullable))completion {
     if (!self.activeRoom) return;
     NSString *action = self.activeRoom.isPlaying ? @"pause" : @"play";
-    int64_t posMs = (int64_t)([self expectedActiveRoomPositionSeconds] * 1000.0);
+    NSTimeInterval pos = [self expectedActiveRoomPositionSeconds];
+    NSTimeInterval maxDur = [self effectiveActiveRoomDurationSeconds];
+    if (!self.activeRoom.isPlaying && maxDur > 0 && pos >= maxDur - 0.5) {
+        pos = 0;
+    }
+    int64_t posMs = (int64_t)(MAX(0, pos) * 1000.0);
     __weak typeof(self) weakSelf = self;
     [[SCSocialAPIClient sharedClient] sendRoomPlayback:self.activeRoom.roomId
                                                 action:action
@@ -549,7 +565,12 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 
 - (void)roomSeekToSeconds:(NSTimeInterval)seconds completion:(nullable void (^)(NSError * _Nullable))completion {
     if (!self.activeRoom) return;
-    int64_t posMs = (int64_t)(MAX(0, seconds) * 1000.0);
+    NSTimeInterval clamped = MAX(0, seconds);
+    NSTimeInterval maxDur = [self effectiveActiveRoomDurationSeconds];
+    if (maxDur > 0) {
+        clamped = MIN(clamped, maxDur);
+    }
+    int64_t posMs = (int64_t)(clamped * 1000.0);
     __weak typeof(self) weakSelf = self;
     [[SCSocialAPIClient sharedClient] sendRoomPlayback:self.activeRoom.roomId
                                                 action:@"seek"
@@ -630,6 +651,27 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 
 #pragma mark - Room Playback Sync Engine
 
+- (NSTimeInterval)effectiveActiveRoomDurationSeconds {
+    SCSocialRoom *room = self.activeRoom;
+    if (!room || !room.currentTrack) return 0;
+    NSTimeInterval metaDur = room.currentTrack.durationMs > 0 ? room.currentTrack.durationMs / 1000.0 : 0;
+    SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
+    BOOL sameSong = (room.currentTrack.songId.length > 0 && [player.currentSong.songId isEqualToString:room.currentTrack.songId]);
+    if (sameSong) {
+        if (player.currentSong.isTrial) {
+            NSTimeInterval trialCap = player.currentSong.trialEndSeconds > 0 ? player.currentSong.trialEndSeconds : 30.0;
+            if (player.duration > 0 && (metaDur <= 0 || player.duration < metaDur - 1.0)) {
+                return player.duration;
+            }
+            return metaDur > 0 ? MIN(metaDur, trialCap) : trialCap;
+        }
+        if (player.duration > 0) {
+            return player.duration;
+        }
+    }
+    return metaDur;
+}
+
 - (NSTimeInterval)expectedActiveRoomPositionSeconds {
     SCSocialRoom *room = self.activeRoom;
     if (!room) return 0;
@@ -639,10 +681,38 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
         NSTimeInterval deltaSec = MAX(0, (nowServerMs - room.updatedAtMs) / 1000.0);
         posSec += deltaSec;
     }
-    if (room.currentTrack.durationMs > 0) {
-        posSec = MIN(posSec, room.currentTrack.durationMs / 1000.0);
+    NSTimeInterval maxDur = [self effectiveActiveRoomDurationSeconds];
+    if (maxDur > 0) {
+        posSec = MIN(posSec, maxDur);
     }
     return MAX(0, posSec);
+}
+
+- (void)handleActiveRoomTrackDidReachEnd {
+    SCSocialRoom *room = self.activeRoom;
+    if (!room || !room.isPlaying) return;
+    if (self.lastAutoEndedStateVersion == room.stateVersion) return;
+    self.lastAutoEndedStateVersion = room.stateVersion;
+
+    if (!self.canControlActiveRoom) return;
+    if (room.queue.count > 0) {
+        [self roomNextTrackWithCompletion:nil];
+        return;
+    }
+    NSTimeInterval endSec = [self effectiveActiveRoomDurationSeconds];
+    int64_t endMs = (int64_t)(MAX(0, endSec) * 1000.0);
+    __weak typeof(self) weakSelf = self;
+    [[SCSocialAPIClient sharedClient] sendRoomPlayback:room.roomId
+                                                action:@"pause"
+                                                 track:nil
+                                            positionMs:endMs
+                                       expectedVersion:room.stateVersion
+                                            completion:^(SCSocialRoom *updated, __unused NSError *err) {
+        if (updated && weakSelf.activeRoom.roomId == updated.roomId) {
+            weakSelf.activeRoom = updated;
+            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:updated];
+        }
+    }];
 }
 
 - (void)applyRemoteRoomPlayback:(SCSocialRoom *)room {
@@ -651,6 +721,7 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 
     SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
     NSTimeInterval targetPos = [self expectedActiveRoomPositionSeconds];
+    NSTimeInterval maxDur = [self effectiveActiveRoomDurationSeconds];
 
     self.isApplyingRemoteRoomState = YES;
     BOOL sameSong = [player.currentSong.songId isEqualToString:tr.songId];
@@ -658,6 +729,13 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
         self.pendingSeekSongId = tr.songId;
         self.pendingSeekSeconds = targetPos;
         [player playSong:[tr toSongModel]];
+    } else if (room.isPlaying && maxDur > 0 && targetPos >= maxDur - 0.25) {
+        if (player.isPlaying) {
+            [player pause];
+        }
+        if (self.canControlActiveRoom) {
+            [self handleActiveRoomTrackDidReachEnd];
+        }
     } else {
         if (fabs(player.currentTime - targetPos) >= 0.8 && player.state != SCPlaybackStateLoading) {
             [player seekToTime:targetPos];
@@ -682,9 +760,17 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
         SCSocialTrack *tr = strongSelf.activeRoom.currentTrack;
         SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
         if (!tr || ![player.currentSong.songId isEqualToString:tr.songId]) return;
+
+        NSTimeInterval maxDur = [strongSelf effectiveActiveRoomDurationSeconds];
+        NSTimeInterval expected = [strongSelf expectedActiveRoomPositionSeconds];
+        if (maxDur > 0 && expected >= maxDur - 0.25) {
+            if (strongSelf.canControlActiveRoom) {
+                [strongSelf handleActiveRoomTrackDidReachEnd];
+            }
+            return;
+        }
         if (player.state != SCPlaybackStatePlaying) return;
 
-        NSTimeInterval expected = [strongSelf expectedActiveRoomPositionSeconds];
         if (fabs(player.currentTime - expected) >= 0.8) {
             strongSelf.isApplyingRemoteRoomState = YES;
             [player seekToTime:expected];

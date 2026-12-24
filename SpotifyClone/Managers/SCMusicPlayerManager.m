@@ -414,9 +414,19 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     }
 }
 
-/// 单曲播放自然结束通知回调：处理单曲循环或自动推进到队列下一首
+/// 单曲播放自然结束通知回调：处理外部接管（如一起听房间）、单曲循环或自动推进到队列下一首
 - (void)handleItemDidPlayToEnd:(NSNotification *)notification {
     if (notification.object != self.observedItem) return;
+    if (self.onCurrentTrackDidFinish && self.currentSong && self.onCurrentTrackDidFinish(self.currentSong)) {
+        [self.player pause];
+        if (self.duration > 0) {
+            self.currentTime = self.duration;
+        }
+        self.state = SCPlaybackStatePaused;
+        [self postStateNotification];
+        [self postProgressNotification];
+        return;
+    }
     if (self.queueManager.playMode == SCPlayModeRepeatOne) {
         // 单曲循环：直接 Seek 到 0 秒并恢复播放，无需重新请求网络接口
         NSString *repeatSessionId = [NSString stringWithFormat:@"%lu_rep_%.0f", (unsigned long)self.loadToken, [[NSDate date] timeIntervalSince1970]];
