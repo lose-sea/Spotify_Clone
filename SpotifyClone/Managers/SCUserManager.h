@@ -86,7 +86,17 @@ FOUNDATION_EXPORT NSString *const SCDemoUserId;
 + (void)applyCurrentAvatarToButton:(UIButton *)button
            fallbackBackgroundColor:(nullable UIColor *)fallbackColor;
 
-/// 退出登录（仅清除内存态与 NSUserDefaults 登录标识，绝不删除本地正式账号或游客的 WCDB 数据）
+/// 读取已添加/登录过的本地账号列表（按最近添加顺序，主线程回调）
+- (void)fetchSavedAccountsWithCompletion:(void (^)(NSArray<SCUserModel *> *accounts))completion;
+
+/// 读取指定 userId 的自定义头像（当前账号优先命中内存缓存，未设置返回 nil）
+- (nullable UIImage *)avatarImageForUserId:(NSString *)userId;
+
+/// 一键切换到已添加的账号（不撤销原账号云端 Token，同步切换 Go 社交会话并广播 SCUserDidChangeNotification）
+- (void)switchToSavedAccount:(SCUserModel *)targetUser
+                  completion:(nullable void (^)(BOOL ok, NSString * _Nullable errorMessage))completion;
+
+/// 退出登录（仅移除当前账号登录态并注销当前账号云端会话，保留其他已添加账号与 WCDB 业务数据）
 - (void)logout;
 
 @end

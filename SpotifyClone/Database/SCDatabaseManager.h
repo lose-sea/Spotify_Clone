@@ -37,6 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)saveUser:(SCUserModel *)user completion:(nullable void (^)(BOOL ok))completion;
 /// 根据 userId 查询用户（游客通常为 @"guest"），主线程回调
 - (void)fetchUserById:(NSString *)userId completion:(void (^)(SCUserModel * _Nullable user))completion;
+/// 按传入 userIds 顺序批量查询本地用户列表（跳过不存在的 ID），主线程回调
+- (void)fetchUsersByIds:(NSArray<NSString *> *)userIds completion:(void (^)(NSArray<SCUserModel *> *users))completion;
 /// 根据邮箱（内部统一转小写）查询用户，用于登录校验与防重复注册，主线程回调
 - (void)fetchUserByEmail:(NSString *)email completion:(void (^)(SCUserModel * _Nullable user))completion;
 

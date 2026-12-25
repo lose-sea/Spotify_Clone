@@ -29,6 +29,10 @@
 @property (nonatomic, strong) UILabel *nameLabel;
 /// 身份/个人资料副标题标签（区分游客与正式账号文案）
 @property (nonatomic, strong) UILabel *roleLabel;
+/// 顶部账号卡片内展示其他已添加账号的垂直栈
+@property (nonatomic, strong) UIStackView *savedAccountsStack;
+/// 当前展示的可切换账号缓存（排除当前登录账号）
+@property (nonatomic, copy) NSArray<SCUserModel *> *otherAccounts;
 
 @end
 
@@ -147,6 +151,11 @@
     [profileRow addSubview:_nameLabel];
     [profileRow addSubview:_roleLabel];
 
+    _savedAccountsStack = [[UIStackView alloc] init];
+    _savedAccountsStack.axis = UILayoutConstraintAxisVertical;
+    _savedAccountsStack.spacing = 0.0;
+    [accountCard addSubview:_savedAccountsStack];
+
     UIView *cardDivider = [[UIView alloc] init];
     cardDivider.backgroundColor = [SCTheme colorWithHex:0x383838 alpha:1.0];
     [accountCard addSubview:cardDivider];
@@ -193,8 +202,12 @@
         make.left.right.equalTo(_nameLabel);
         make.top.equalTo(profileRow.mas_centerY).offset(3.0);
     }];
-    [cardDivider mas_makeConstraints:^(MASConstraintMaker *make) {
+    [_savedAccountsStack mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(profileRow.mas_bottom);
+        make.left.right.equalTo(accountCard);
+    }];
+    [cardDivider mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(_savedAccountsStack.mas_bottom);
         make.left.right.equalTo(accountCard);
         make.height.mas_equalTo(0.5);
     }];
@@ -390,6 +403,119 @@
     }
     self.nameLabel.text = user.nickname.length > 0 ? user.nickname : @"游客 (Guest)";
     self.roleLabel.text = user.isGuest ? @"游客身份 · 查看个人资料" : @"查看个人资料";
+    [self reloadSavedAccounts];
+}
+
+/// 异步读取已添加账号并在顶部账号卡内渲染除当前账号外的可切换行
+- (void)reloadSavedAccounts {
+    __weak typeof(self) weakSelf = self;
+    [[SCUserManager sharedManager] fetchSavedAccountsWithCompletion:^(NSArray<SCUserModel *> *accounts) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        NSString *currentId = [SCUserManager sharedManager].currentUser.userId ?: @"";
+        NSMutableArray<SCUserModel *> *others = [NSMutableArray array];
+        for (SCUserModel *acc in accounts) {
+            if (acc.userId.length > 0 && ![acc.userId isEqualToString:currentId]) {
+                [others addObject:acc];
+            }
+        }
+        strongSelf.otherAccounts = [others copy];
+        for (UIView *sub in [strongSelf.savedAccountsStack.arrangedSubviews copy]) {
+            [strongSelf.savedAccountsStack removeArrangedSubview:sub];
+            [sub removeFromSuperview];
+        }
+        for (NSUInteger i = 0; i < strongSelf.otherAccounts.count; i++) {
+            [strongSelf.savedAccountsStack addArrangedSubview:[strongSelf buildSavedAccountRow:strongSelf.otherAccounts[i] index:(NSInteger)i]];
+        }
+    }];
+}
+
+- (UIView *)buildSavedAccountRow:(SCUserModel *)account index:(NSInteger)index {
+    UIView *wrapper = [[UIView alloc] init];
+
+    UIView *divider = [[UIView alloc] init];
+    divider.backgroundColor = [SCTheme colorWithHex:0x383838 alpha:1.0];
+    [wrapper addSubview:divider];
+
+    UIControl *row = [[UIControl alloc] init];
+    row.tag = index;
+    [row addTarget:self action:@selector(handleSwitchAccountTap:) forControlEvents:UIControlEventTouchUpInside];
+    [wrapper addSubview:row];
+
+    UIImage *avatarImg = [[SCUserManager sharedManager] avatarImageForUserId:account.userId];
+    UIView *avatarView = nil;
+    if (avatarImg) {
+        UIImageView *iv = [[UIImageView alloc] initWithImage:avatarImg];
+        iv.contentMode = UIViewContentModeScaleAspectFill;
+        iv.layer.cornerRadius = 17.0;
+        iv.clipsToBounds = YES;
+        iv.userInteractionEnabled = NO;
+        avatarView = iv;
+    } else {
+        UILabel *lbl = [[UILabel alloc] init];
+        lbl.text = [account avatarInitial];
+        lbl.textColor = [SCTheme textPrimaryColor];
+        lbl.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
+        lbl.textAlignment = NSTextAlignmentCenter;
+        lbl.layer.cornerRadius = 17.0;
+        lbl.clipsToBounds = YES;
+        lbl.backgroundColor = account.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+        lbl.userInteractionEnabled = NO;
+        avatarView = lbl;
+    }
+
+    UILabel *nameLbl = [[UILabel alloc] init];
+    nameLbl.text = account.nickname.length > 0 ? account.nickname : (account.isGuest ? @"游客 (Guest)" : account.userId);
+    nameLbl.font = [SCTheme bodyBoldFont];
+    nameLbl.textColor = [SCTheme textPrimaryColor];
+    nameLbl.userInteractionEnabled = NO;
+
+    UILabel *subLbl = [[UILabel alloc] init];
+    subLbl.text = account.isGuest ? @"游客身份 · 点击切换" : @"点击切换账号";
+    subLbl.font = [SCTheme captionFont];
+    subLbl.textColor = [SCTheme textSecondaryColor];
+    subLbl.userInteractionEnabled = NO;
+
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightMedium];
+    UIImageView *switchIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.left.arrow.right" withConfiguration:cfg]];
+    switchIcon.tintColor = [SCTheme textSecondaryColor];
+    switchIcon.contentMode = UIViewContentModeScaleAspectFit;
+    switchIcon.userInteractionEnabled = NO;
+
+    [row addSubview:avatarView];
+    [row addSubview:nameLbl];
+    [row addSubview:subLbl];
+    [row addSubview:switchIcon];
+
+    [divider mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.left.right.equalTo(wrapper);
+        make.height.mas_equalTo(0.5);
+    }];
+    [row mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(divider.mas_bottom);
+        make.left.right.bottom.equalTo(wrapper);
+        make.height.mas_equalTo(54.0);
+    }];
+    [avatarView mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(row).offset(14.0);
+        make.centerY.equalTo(row);
+        make.size.mas_equalTo(CGSizeMake(34.0, 34.0));
+    }];
+    [switchIcon mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.right.equalTo(row).offset(-14.0);
+        make.centerY.equalTo(row);
+        make.size.mas_equalTo(CGSizeMake(18.0, 18.0));
+    }];
+    [nameLbl mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.equalTo(avatarView.mas_right).offset(12.0);
+        make.right.equalTo(switchIcon.mas_left).offset(-8.0);
+        make.bottom.equalTo(row.mas_centerY);
+    }];
+    [subLbl mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.right.equalTo(nameLbl);
+        make.top.equalTo(row.mas_centerY).offset(2.0);
+    }];
+    return wrapper;
 }
 
 #pragma mark - Actions
@@ -421,9 +547,17 @@
     if (self.onMenuAction) self.onMenuAction(SCDrawerMenuActionMessages);
 }
 
-/// 点击「添加账号」占位提示
+/// 点击「添加账号」进入登录/注册页面添加新账号
 - (void)handleAddAccountTap {
-    [SCToast showMessage:@"多账号添加暂未支持，如需更换账号请点击下方「退出登录」"];
+    if (self.onMenuAction) self.onMenuAction(SCDrawerMenuActionAddAccount);
+}
+
+/// 点击顶部账号卡片中的其他已添加账号，触发一键切换
+- (void)handleSwitchAccountTap:(UIControl *)sender {
+    NSInteger idx = sender.tag;
+    if (idx < 0 || idx >= (NSInteger)self.otherAccounts.count) return;
+    SCUserModel *target = self.otherAccounts[idx];
+    if (self.onSwitchAccount) self.onSwitchAccount(target);
 }
 
 /// 点击底部「退出登录」按钮，通过 onMenuAction 交由外层执行登出与切回登录页

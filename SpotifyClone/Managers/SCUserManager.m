@@ -28,6 +28,8 @@ NSString *const SCGuestUserId = @"guest";
 NSString *const SCDemoUserId = @"u_demo_spotify";
 /// NSUserDefaults 中用于记录“上次登录 userId”的持久化 Key
 static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentUserId";
+/// NSUserDefaults 中用于记录“已添加可快速切换的 userId 有序列表”
+static NSString *const kSCSavedAccountIdsDefaultsKey = @"com.spotifyclone.savedAccountIds";
 
 @interface SCUserManager ()
 /// 内部可写当前活跃用户模型
@@ -67,6 +69,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
         weakSelf.cachedAvatarImage = nil;
         weakSelf.currentUser = user;
         if (user) {
+            [weakSelf recordSavedAccountId:user.userId];
             // 通知 SCLibraryManager 等监听者按照恢复后的 userId 加载对应收藏缓存
             [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:user];
             [[SCSocialManager sharedManager] restoreSessionForUser:user];
@@ -144,6 +147,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
                     return;
                 }
                 [weakSelf activateUser:user];
+                [[SCSocialManager sharedManager] switchSessionForUser:user];
                 if (completion) completion(user, nil);
             }];
         }];
@@ -198,6 +202,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
                 return;
             }
             [weakSelf activateUser:user];
+            [[SCSocialManager sharedManager] switchSessionForUser:user];
             if (completion) completion(user, nil);
         }];
     };
@@ -249,6 +254,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
                 return;
             }
             [weakSelf activateUser:user];
+            [[SCSocialManager sharedManager] switchSessionForUser:user];
             if (completion) completion(user, nil);
         }];
     }];
@@ -270,6 +276,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
             return;
         }
         [weakSelf activateUser:user];
+        [[SCSocialManager sharedManager] switchSessionForUser:user];
         if (completion) completion(user, nil);
     }];
 }
@@ -282,6 +289,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     [[SCDatabaseManager sharedManager] fetchUserById:SCGuestUserId completion:^(SCUserModel * _Nullable existing) {
         if (existing) {
             [weakSelf activateUser:existing];
+            [[SCSocialManager sharedManager] switchSessionForUser:existing];
             if (completion) completion(existing);
             return;
         }
@@ -296,6 +304,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
 
         [[SCDatabaseManager sharedManager] saveUser:guest completion:^(BOOL ok) {
             [weakSelf activateUser:guest];
+            [[SCSocialManager sharedManager] switchSessionForUser:guest];
             if (completion) completion(guest);
         }];
     }];
@@ -309,6 +318,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
         [[SCDatabaseManager sharedManager] fetchUserById:SCDemoUserId completion:^(SCUserModel * _Nullable existing) {
             if (existing) {
                 [weakSelf activateUser:existing];
+                [[SCSocialManager sharedManager] switchSessionForUser:existing];
                 if (completion) completion(existing, nil);
                 return;
             }
@@ -327,6 +337,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
                     return;
                 }
                 [weakSelf activateUser:demo];
+                [[SCSocialManager sharedManager] switchSessionForUser:demo];
                 if (completion) completion(demo, nil);
             }];
         }];
@@ -410,13 +421,21 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     if ([self.cachedAvatarUserId isEqualToString:uid]) {
         return self.cachedAvatarImage;
     }
-    NSString *path = [self avatarFilePathForUserId:uid];
-    UIImage *img = (path.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:path])
-        ? [UIImage imageWithContentsOfFile:path]
-        : nil;
+    UIImage *img = [self avatarImageForUserId:uid];
     self.cachedAvatarUserId = uid;
     self.cachedAvatarImage = img;
     return img;
+}
+
+- (nullable UIImage *)avatarImageForUserId:(NSString *)userId {
+    if (userId.length == 0) return nil;
+    if ([self.cachedAvatarUserId isEqualToString:userId]) {
+        return self.cachedAvatarImage;
+    }
+    NSString *path = [self avatarFilePathForUserId:userId];
+    return (path.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:path])
+        ? [UIImage imageWithContentsOfFile:path]
+        : nil;
 }
 
 - (void)updateCurrentUserAvatarImage:(nullable UIImage *)image
@@ -486,8 +505,66 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     }
 }
 
-/// 退出登录：清除内存态、NSUserDefaults 及云端实时连接，保留 WCDB 中的所有用户和游客数据
+#pragma mark - 多账号列表与一键切换
+
+- (void)recordSavedAccountId:(NSString *)userId {
+    if (userId.length == 0) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSArray<NSString *> *existing = [ud stringArrayForKey:kSCSavedAccountIdsDefaultsKey] ?: @[];
+    NSMutableArray<NSString *> *updated = [existing mutableCopy];
+    if (![updated containsObject:userId]) {
+        [updated addObject:userId];
+        [ud setObject:updated forKey:kSCSavedAccountIdsDefaultsKey];
+    }
+}
+
+- (void)removeSavedAccountId:(NSString *)userId {
+    if (userId.length == 0) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSArray<NSString *> *existing = [ud stringArrayForKey:kSCSavedAccountIdsDefaultsKey];
+    if (existing.count == 0) return;
+    NSMutableArray<NSString *> *updated = [existing mutableCopy];
+    [updated removeObject:userId];
+    [ud setObject:updated forKey:kSCSavedAccountIdsDefaultsKey];
+}
+
+- (void)fetchSavedAccountsWithCompletion:(void (^)(NSArray<SCUserModel *> *))completion {
+    NSArray<NSString *> *saved = [[NSUserDefaults standardUserDefaults] stringArrayForKey:kSCSavedAccountIdsDefaultsKey] ?: @[];
+    NSMutableArray<NSString *> *ids = [saved mutableCopy];
+    NSString *curId = self.currentUser.userId;
+    if (curId.length > 0 && ![ids containsObject:curId]) {
+        [ids addObject:curId];
+        [[NSUserDefaults standardUserDefaults] setObject:ids forKey:kSCSavedAccountIdsDefaultsKey];
+    }
+    [[SCDatabaseManager sharedManager] fetchUsersByIds:ids completion:completion];
+}
+
+- (void)switchToSavedAccount:(SCUserModel *)targetUser
+                  completion:(nullable void (^)(BOOL, NSString * _Nullable))completion {
+    if (!targetUser || targetUser.userId.length == 0) {
+        if (completion) completion(NO, @"无效的账号");
+        return;
+    }
+    if ([self.currentUser.userId isEqualToString:targetUser.userId]) {
+        if (completion) completion(YES, nil);
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [[SCDatabaseManager sharedManager] fetchUserById:targetUser.userId completion:^(SCUserModel * _Nullable freshUser) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        SCUserModel *chosen = freshUser ?: targetUser;
+        [strongSelf activateUser:chosen];
+        [[SCSocialManager sharedManager] switchSessionForUser:chosen];
+        if (completion) completion(YES, nil);
+    }];
+}
+
+/// 退出登录：仅移除当前账号登录态并注销当前账号云端会话，保留其他已添加账号与 WCDB 数据
 - (void)logout {
+    if (self.currentUser.userId.length > 0) {
+        [self removeSavedAccountId:self.currentUser.userId];
+    }
     [[SCSocialManager sharedManager] logoutCloudSession];
     self.cachedAvatarUserId = nil;
     self.cachedAvatarImage = nil;
@@ -502,6 +579,7 @@ static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentU
     self.cachedAvatarImage = nil;
     self.currentUser = user;
     [[NSUserDefaults standardUserDefaults] setObject:user.userId forKey:kSCCurrentUserIdDefaultsKey];
+    [self recordSavedAccountId:user.userId];
     [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:user];
 }
 

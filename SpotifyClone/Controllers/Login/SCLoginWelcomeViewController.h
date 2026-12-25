@@ -28,6 +28,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// 点击「游客登录」回调（由 SCAppCoordinator 激活本地游客并进入主界面）
 @property (nonatomic, copy, nullable) dispatch_block_t onGuestContinueTap;
 
+/// 标记是否从侧边抽屉「添加账号」弹窗进入（YES 时左上角展示关闭按钮且保留原账号会话）
+@property (nonatomic, assign) BOOL isAddAccountMode;
+
+/// 添加账号模式下点击左上角关闭按钮的回调
+@property (nonatomic, copy, nullable) dispatch_block_t onCancelTap;
+
 @end
 
 NS_ASSUME_NONNULL_END

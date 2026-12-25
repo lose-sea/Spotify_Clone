@@ -370,6 +370,25 @@ WCDB_INDEX("_idx_dl_song", songId)
     });
 }
 
+- (void)fetchUsersByIds:(NSArray<NSString *> *)userIds completion:(void (^)(NSArray<SCUserModel *> *))completion {
+    NSArray<NSString *> *idsCopy = [userIds copy] ?: @[];
+    dispatch_async(self.dbQueue, ^{
+        NSMutableArray<SCUserModel *> *result = [NSMutableArray arrayWithCapacity:idsCopy.count];
+        for (NSString *uid in idsCopy) {
+            if (uid.length == 0) continue;
+            SCUserModel *user = [self.database getObjectOfClass:SCUserModel.class
+                                                      fromTable:kSCTableUsers
+                                                          where:SCUserModel.userId == uid];
+            if (user) {
+                [result addObject:user];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion([result copy]);
+        });
+    });
+}
+
 - (void)fetchUserByEmail:(NSString *)email completion:(void (^)(SCUserModel * _Nullable))completion {
     NSString *lower = email.lowercaseString ?: @"";
     dispatch_async(self.dbQueue, ^{

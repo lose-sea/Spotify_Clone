@@ -125,7 +125,7 @@
     [contentView addSubview:appTitleLabel];
 
     UILabel *subtitleLabel = [[UILabel alloc] init];
-    subtitleLabel.text = @"你的随身音乐宇宙";
+    subtitleLabel.text = self.isAddAccountMode ? @"添加账号后可在侧边栏一键切换" : @"你的随身音乐宇宙";
     subtitleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightRegular];
     subtitleLabel.textColor = [SCTheme textSecondaryColor];
     subtitleLabel.textAlignment = NSTextAlignmentCenter;
@@ -376,6 +376,22 @@
         make.height.mas_equalTo(44.0);
         make.bottom.equalTo(self.cardView).offset(-18.0);
     }];
+
+    if (self.isAddAccountMode) {
+        UIButton *closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
+        [closeButton setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:cfg] forState:UIControlStateNormal];
+        closeButton.tintColor = [SCTheme textPrimaryColor];
+        closeButton.backgroundColor = [[SCTheme pureBlackColor] colorWithAlphaComponent:0.45];
+        closeButton.layer.cornerRadius = 18.0;
+        [closeButton addTarget:self action:@selector(handleCancelTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:closeButton];
+        [closeButton mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(8.0);
+            make.left.equalTo(self.view.mas_safeAreaLayoutGuideLeft).offset(16.0);
+            make.size.mas_equalTo(CGSizeMake(36.0, 36.0));
+        }];
+    }
 }
 
 /// 工厂方法：创建带左侧 SF Symbol 图标与统一样式的表单输入框
@@ -612,6 +628,14 @@
             strongSelf.onAuthSuccess(user, NO);
         }
     }];
+}
+
+/// 添加账号模式下点击左上角关闭按钮
+- (void)handleCancelTapped {
+    [self dismissKeyboard];
+    if (self.onCancelTap) {
+        self.onCancelTap();
+    }
 }
 
 /// 游客登录：回调 SCAppCoordinator 激活本地固定 guest 账户
