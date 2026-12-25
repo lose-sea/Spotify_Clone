@@ -164,6 +164,8 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 @property (nonatomic, copy) NSArray<SCHomeMoreSection *> *visibleExtraSections;
 /// 递增请求令牌（Race Condition Guard）：每次全量刷新自增，丢弃过期网络回调防止旧数据覆盖新请求
 @property (nonatomic, assign) NSUInteger feedRequestToken;
+/// 标记首页基础推荐流是否正在请求中（避免加载期间切换顶部标签误露出错误重试层）
+@property (nonatomic, assign) BOOL isFetchingFeed;
 /// 上次分页加载失败的时间戳（CFAbsoluteTime），用于 scrollViewDidScroll 3 秒冷却防抖
 @property (nonatomic, assign) CFAbsoluteTime lastLoadMoreErrorTime;
 /// 全局底部加载视图弱引用（必须 weak：该视图本身由 collectionView 持有，strong 引用会构成循环引用）
@@ -598,6 +600,7 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
 /// 并发触发首页在线推荐流与本地关注艺人单曲聚合
 /// @note 使用自增 feedRequestToken 防范异步竞态：快速多次下拉刷新时，旧请求回调因 token 不匹配会被直接丢弃
 - (void)fetchHomeData {
+    self.isFetchingFeed = YES;
     if (!self.feed) [self.loadingView startAnimating];
     self.stateOverlayView.hidden = YES;
     self.feedRequestToken += 1;
@@ -607,13 +610,19 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     [SCMusicService fetchHomeFeedWithCompletion:^(SCHomeFeedPayload * _Nullable payload, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.feedRequestToken != token) return;
+        strongSelf.isFetchingFeed = NO;
         [strongSelf.loadingView stopAnimating];
         [strongSelf.refreshControl endRefreshing];
 
         if (error || !payload) {
-            strongSelf.stateTitleLabel.text = error.localizedDescription ?: @"无法加载首页推荐，请稍后重试";
-            strongSelf.retryButton.hidden = NO;
-            strongSelf.stateOverlayView.hidden = NO;
+            NSString *errText = error.localizedDescription ?: @"无法加载首页推荐，请稍后重试";
+            if (!strongSelf.feed) {
+                strongSelf.stateTitleLabel.text = errText;
+                strongSelf.retryButton.hidden = NO;
+                strongSelf.stateOverlayView.hidden = NO;
+            } else {
+                [SCToast showMessage:errText];
+            }
             return;
         }
         // 全量刷新成功后清空各筛选页的分页缓存与错误冷却计时
@@ -749,7 +758,16 @@ typedef NS_ENUM(NSInteger, SCHomeSectionType) {
     } else {
         self.visibleExtraSections = self.extraSectionsByFilter[@(self.selectedFilterIndex)] ?: @[];
     }
-    self.stateOverlayView.hidden = (secs.count > 0 || self.feed != nil);
+    BOOL showInitialLoading = (self.isFetchingFeed && secs.count == 0);
+    if (showInitialLoading) {
+        [self.loadingView startAnimating];
+    } else {
+        [self.loadingView stopAnimating];
+    }
+    self.stateOverlayView.hidden = (showInitialLoading || secs.count > 0 || self.feed != nil);
+    if (!self.stateOverlayView.hidden && self.stateTitleLabel.text.length == 0) {
+        self.stateTitleLabel.text = @"无法加载首页推荐，请稍后重试";
+    }
     [self.collectionView.collectionViewLayout invalidateLayout];
     [self.collectionView reloadData];
     [self updateFooterState];
