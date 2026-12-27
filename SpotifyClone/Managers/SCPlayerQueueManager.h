@@ -24,7 +24,7 @@ typedef NS_ENUM(NSInteger, SCPlayMode) {
 
 /// 当前播放队列只读快照（getter 返回不可变副本，防止外部直接修改内部可变数组）
 @property (nonatomic, copy, readonly) NSArray<SCSongModel *> *queue;
-/// 当前正在播放曲目在队列中的下标（哨兵值：队列为空时为 -1）
+/// 当前曲目在队列中的下标（空队列或当前曲目不属于待播歌单时为 -1）
 @property (nonatomic, assign, readonly) NSInteger currentIndex;
 /// 当前播放模式
 @property (nonatomic, assign) SCPlayMode playMode;
@@ -33,6 +33,8 @@ typedef NS_ENUM(NSInteger, SCPlayMode) {
 
 /// 替换整个播放队列并设置起始播放下标（自动钳制越界下标）
 - (void)setQueue:(NSArray<SCSongModel *> *)songs startIndex:(NSInteger)index;
+/// 只准备随机队列，不触发播放。当前曲目不在歌单时，下一首从整张歌单中抽取。
+- (void)prepareShuffleWithSongs:(NSArray<SCSongModel *> *)songs keepingCurrentSong:(nullable SCSongModel *)currentSong;
 /// 将歌曲插入到“当前曲目的下一首”位置（常用于“下一首播放”功能）
 - (void)insertNextSong:(SCSongModel *)song;
 /// 从队列中移除指定下标曲目，并同步修正 currentIndex 防止指向错位或越界

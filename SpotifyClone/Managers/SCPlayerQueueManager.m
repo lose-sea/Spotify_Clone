@@ -15,7 +15,7 @@
 @interface SCPlayerQueueManager ()
 /// 内部可变队列存储
 @property (nonatomic, strong) NSMutableArray<SCSongModel *> *mutableQueue;
-/// 内部可写当前游标（空队列哨兵值为 -1）
+/// 内部可写当前游标（-1 表示当前队列尚未选中歌曲）
 @property (nonatomic, assign, readwrite) NSInteger currentIndex;
 @end
 
@@ -51,6 +51,23 @@
         self.currentIndex = MAX(0, MIN(index, (NSInteger)songs.count - 1));
     } else {
         self.currentIndex = -1;
+    }
+}
+
+- (void)prepareShuffleWithSongs:(NSArray<SCSongModel *> *)songs keepingCurrentSong:(nullable SCSongModel *)currentSong {
+    if (songs.count == 0) return;
+    self.playMode = SCPlayModeShuffle;
+    [self.mutableQueue removeAllObjects];
+    self.currentIndex = -1;
+    for (SCSongModel *song in songs) {
+        // 从其他页面进入时，同一首歌可能是不同的模型实例；保留当前实例的试听等播放信息。
+        if (song == currentSong || (currentSong.songId.length > 0 && [song.songId isEqualToString:currentSong.songId])) {
+            if (self.currentIndex >= 0) continue; // 不让重复条目成为紧接着的下一首
+            self.currentIndex = (NSInteger)self.mutableQueue.count;
+            [self.mutableQueue addObject:currentSong];
+        } else {
+            [self.mutableQueue addObject:song];
+        }
     }
 }
 

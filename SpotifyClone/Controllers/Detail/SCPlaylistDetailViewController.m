@@ -56,7 +56,9 @@
 @property (nonatomic, strong) UIImageView *headerCoverView;
 /// 歌单标题标签
 @property (nonatomic, strong) UILabel *headerTitleLabel;
-/// 元信息标签（自建模式为创建者昵称；在线模式为简介 + 曲目数）
+/// 标准头部的简介单独限两行，不挤占创建者和曲目数。
+@property (nonatomic, strong) UILabel *headerDescriptionLabel;
+/// 元信息标签（自建模式为创建者昵称；在线模式为创建者 + 曲目数）
 @property (nonatomic, strong) UILabel *headerMetaLabel;
 /// 标准头部左下角的歌单收藏切换按钮（我喜欢的歌曲模式下隐藏）
 @property (nonatomic, strong) UIButton *favButton;
@@ -375,13 +377,11 @@
 
 /// 模板 B：在线歌单 &「我喜欢的歌曲」标准居中大封面渐变头部
 - (UIView *)buildStandardHeaderView {
-    CGFloat width = CGRectGetWidth(UIScreen.mainScreen.bounds);
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 360.0)];
+    UIView *header = [[UIView alloc] init];
     header.backgroundColor = [SCTheme backgroundColor];
 
     // 渐变层：我喜欢的歌曲固定使用标志性深紫渐变；在线歌单先用默认酒红兜底，图片下载后动态取主色替换
     CAGradientLayer *grad = [CAGradientLayer layer];
-    grad.frame = header.bounds;
     UIColor *topTint = self.isLikedSongsMode ? [SCTheme colorWithHex:0x3F2B96 alpha:1.0] : [SCTheme colorWithHex:0x4A2338 alpha:1.0];
     grad.colors = @[(id)topTint.CGColor, (id)[SCTheme backgroundColor].CGColor];
     grad.locations = @[@0.0, @0.85];
@@ -405,10 +405,18 @@
     _headerTitleLabel.textColor = [SCTheme textPrimaryColor];
     _headerTitleLabel.numberOfLines = 2;
 
+    _headerDescriptionLabel = [[UILabel alloc] init];
+    _headerDescriptionLabel.font = [SCTheme subheadlineFont];
+    _headerDescriptionLabel.textColor = [SCTheme textSecondaryColor];
+    _headerDescriptionLabel.numberOfLines = 2;
+
     _headerMetaLabel = [[UILabel alloc] init];
     _headerMetaLabel.font = [SCTheme subheadlineFont];
     _headerMetaLabel.textColor = [SCTheme textSecondaryColor];
-    _headerMetaLabel.numberOfLines = 2;
+
+    UIStackView *info = [[UIStackView alloc] initWithArrangedSubviews:@[_headerTitleLabel, _headerDescriptionLabel, _headerMetaLabel]];
+    info.axis = UILayoutConstraintAxisVertical;
+    info.spacing = SCCardSpacing * 0.5;
 
     UIButton *playAllBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     playAllBtn.backgroundColor = [SCTheme brandGreenColor];
@@ -428,8 +436,7 @@
     _favButton.hidden = self.isLikedSongsMode;
 
     [header addSubview:_headerCoverView];
-    [header addSubview:_headerTitleLabel];
-    [header addSubview:_headerMetaLabel];
+    [header addSubview:info];
     [header addSubview:playAllBtn];
     [header addSubview:shuffleBtn];
     [header addSubview:_favButton];
@@ -439,18 +446,15 @@
         make.centerX.equalTo(header);
         make.size.mas_equalTo(CGSizeMake(196.0, 196.0));
     }];
-    [_headerTitleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+    [info mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.equalTo(_headerCoverView.mas_bottom).offset(18.0);
-        make.left.equalTo(header).offset(SCMarginHorizontal);
-        make.right.equalTo(header).offset(-SCMarginHorizontal);
+        make.left.right.equalTo(header).inset(SCMarginHorizontal);
     }];
-    [_headerMetaLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(_headerTitleLabel.mas_bottom).offset(6.0);
-        make.left.right.equalTo(_headerTitleLabel);
-    }];
+    // 播放键确定整行的位置，其余按钮与它垂直居中；文字换行时整行一起下移。
     [playAllBtn mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(info.mas_bottom).offset(SCCardSpacing);
         make.right.equalTo(header).offset(-SCMarginHorizontal);
-        make.bottom.equalTo(header).offset(-12.0);
+        make.bottom.equalTo(header).offset(-SCCardSpacing);
         make.size.mas_equalTo(CGSizeMake(52.0, 52.0));
     }];
     [shuffleBtn mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -465,7 +469,31 @@
     }];
 
     [self updateHeaderUI];
+    [self fitStandardHeader:header toWidth:CGRectGetWidth(self.view.bounds)];
     return header;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (self.standardHeaderGradient) {
+        [self fitStandardHeader:self.tableView.tableHeaderView toWidth:CGRectGetWidth(self.tableView.bounds)];
+    }
+}
+
+/// UITableView 按 tableHeaderView 的 frame 排列首行。由约束测出高度，尺寸变化时才重新挂载。
+- (void)fitStandardHeader:(UIView *)header toWidth:(CGFloat)width {
+    if (!header || width <= 0) return;
+    CGSize size = [header systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
+                       withHorizontalFittingPriority:UILayoutPriorityRequired
+                             verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    size.height = ceil(size.height);
+    CGRect frame = header.frame;
+    if (!CGSizeEqualToSize(frame.size, size)) {
+        frame.size = size;
+        header.frame = frame;
+        if (self.tableView.tableHeaderView == header) self.tableView.tableHeaderView = header;
+    }
+    self.standardHeaderGradient.frame = header.bounds;
 }
 
 /// 根据当前模式（自建 / 我喜欢的 / 在线）刷新头部封面、元信息、渐变主色及收藏图标
@@ -490,7 +518,11 @@
     NSString *countStr = [NSString stringWithFormat:@"%@ · %ld 首歌曲",
                           self.playlist.creatorName ?: @"SpotifyClone",
                           (long)(self.songs.count > 0 ? self.songs.count : self.playlist.trackCount)];
-    self.headerMetaLabel.text = self.playlist.desc.length > 0 ? [NSString stringWithFormat:@"%@\n%@", self.playlist.desc, countStr] : countStr;
+    NSString *description = [self.playlist.desc stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    self.headerDescriptionLabel.text = description;
+    self.headerDescriptionLabel.hidden = (description.length == 0);
+    self.headerMetaLabel.text = countStr;
+    [self.view setNeedsLayout]; // 详情异步返回后，标题和简介的行数可能变化。
 
     if (!self.isLikedSongsMode) {
         NSURL *url = [SCURLHelper imageURLWithString:self.playlist.coverURL size:480];
@@ -608,13 +640,14 @@
     [[SCMusicPlayerManager sharedManager] playSongs:self.songs startIndex:0];
 }
 
-/// 切换队列播放模式为随机播放，并随机抽取一首作为起始曲目
+/// 只安排接下来播放的曲目，不重新加载正在播放、缓冲或暂停的歌曲。
 - (void)handleShufflePlay {
     if (self.songs.count == 0) return;
-    [SCMusicPlayerManager sharedManager].queueManager.playMode = SCPlayModeShuffle;
-    NSInteger randomIdx = (NSInteger)arc4random_uniform((uint32_t)self.songs.count);
-    [[SCMusicPlayerManager sharedManager] playSongs:self.songs startIndex:randomIdx];
-    [SCToast showMessage:@"已开启随机播放"];
+    SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
+    SCSongModel *current = player.state == SCPlaybackStateError ? nil : player.currentSong;
+    [player.queueManager prepareShuffleWithSongs:self.songs keepingCurrentSong:current];
+    if (!current) [player playNext];
+    [SCToast showMessage:current ? @"从下一首开始随机播放" : @"已开启随机播放"];
 }
 
 /// 切换在线歌单收藏状态（写入 WCDB 并触发 SCLibraryDidChangeNotification）
