@@ -234,12 +234,12 @@
 
     _nameLabel.text = account.nickname.length > 0 ? account.nickname : (account.isGuest ? @"游客 (Guest)" : account.userId);
     if (isCurrent) {
-        _subLabel.text = account.isGuest ? @"当前使用中 · 游客模式（数据保留）" : @"当前使用中";
+        _subLabel.text = @"当前使用中";
         _subLabel.textColor = [SCTheme brandGreenColor];
         _trailingIcon.image = [UIImage systemImageNamed:@"checkmark.circle.fill"];
         _trailingIcon.tintColor = [SCTheme brandGreenColor];
     } else {
-        _subLabel.text = account.isGuest ? @"游客身份 · 点击切换" : @"点击切换账号";
+        _subLabel.text = @"点击切换账号";
         _subLabel.textColor = [SCTheme textSecondaryColor];
         _trailingIcon.image = [UIImage systemImageNamed:@"arrow.left.arrow.right"];
         _trailingIcon.tintColor = [SCTheme textSecondaryColor];
@@ -262,7 +262,7 @@
 @interface SCSettingsViewController () <UITableViewDataSource, UITableViewDelegate>
 /// 设置项分组列表。
 @property (nonatomic, strong) UITableView *tableView;
-/// 本地已保存可切换的账号列表（含当前账号）。
+/// 当前账号和可以一键切换的账号，按添加顺序展示。
 @property (nonatomic, copy) NSArray<SCUserModel *> *savedAccounts;
 /// 结构化设置项数组，每项为包含 title / detail / id 的字典。
 @property (nonatomic, copy) NSArray<NSDictionary *> *rows;
@@ -329,12 +329,12 @@
         @{@"title": @"主题外观", @"detail": @"Spotify 原生深色主题（#121212）", @"id": @"theme"},
         @{@"title": @"清理图片缓存", @"detail": cacheStr, @"id": @"cache"},
         @{@"title": @"关于 SpotifyClone", @"detail": @"v1.0 · Objective-C + Masonry + WCDB + AVPlayer", @"id": @"about"},
-        @{@"title": @"退出登录", @"detail": @"退出当前账号（保留其他已添加账号）", @"id": @"logout"}
+        @{@"title": @"退出登录", @"detail": @"仅退出当前账号，不影响其他账号", @"id": @"logout"}
     ];
     [self.tableView reloadData];
 
     __weak typeof(self) weakSelf = self;
-    [[SCUserManager sharedManager] fetchSavedAccountsWithCompletion:^(NSArray<SCUserModel *> *accounts) {
+    [[SCUserManager sharedManager] fetchSwitchableAccountsWithCompletion:^(NSArray<SCUserModel *> *accounts) {
         weakSelf.savedAccounts = accounts ?: @[];
         [weakSelf.tableView reloadData];
     }];
@@ -403,9 +403,7 @@
             if ([acc.userId isEqualToString:[SCUserManager sharedManager].currentUser.userId]) {
                 return;
             }
-            if (self.onSwitchAccount) {
-                self.onSwitchAccount(acc);
-            }
+            if (self.onSwitchAccount) self.onSwitchAccount(acc);
         } else if (self.onAddAccountTap) {
             self.onAddAccountTap();
         }

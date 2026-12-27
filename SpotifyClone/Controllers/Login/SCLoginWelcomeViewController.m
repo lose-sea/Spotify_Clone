@@ -125,7 +125,7 @@
     [contentView addSubview:appTitleLabel];
 
     UILabel *subtitleLabel = [[UILabel alloc] init];
-    subtitleLabel.text = self.isAddAccountMode ? @"添加账号后可在侧边栏一键切换" : @"你的随身音乐宇宙";
+    subtitleLabel.text = self.isAddAccountMode ? @"添加后可在「设置和隐私」中切换账号" : @"你的随身音乐宇宙";
     subtitleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightRegular];
     subtitleLabel.textColor = [SCTheme textSecondaryColor];
     subtitleLabel.textAlignment = NSTextAlignmentCenter;

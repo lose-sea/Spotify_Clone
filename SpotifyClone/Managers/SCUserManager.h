@@ -6,7 +6,7 @@
 //  职责：本地用户会话与认证管理器。
 //  核心能力：
 //  - 用户名/邮箱注册（每账号独立随机盐 + SHA-256 哈希存入 WCDB，绝不存储明文密码）
-//  - 用户名/邮箱登录校验与会话自动恢复（NSUserDefaults 仅存活跃 userId，启动时查 WCDB 还原用户对象）
+//  - 用户名/邮箱登录校验与会话自动恢复（已添加的账号与当前登录态分开保存）
 //  - 游客模式（固定 userId = @"guest"，退出仅清登录态、保留游客 WCDB 数据，下次点击可恢复）
 //  - 演示账号一键登录（固定 userId = @"u_demo_spotify"）
 //  调用关系：被启动页、登录/注册页、侧边抽屉调用；状态变更通过 SCUserDidChangeNotification 通知
@@ -89,14 +89,20 @@ FOUNDATION_EXPORT NSString *const SCDemoUserId;
 /// 读取已添加/登录过的本地账号列表（按最近添加顺序，主线程回调）
 - (void)fetchSavedAccountsWithCompletion:(void (^)(NSArray<SCUserModel *> *accounts))completion;
 
+/// 设置页仅显示当前账号和可直接切换的账号，不改变本机保存的账号顺序。
+- (void)fetchSwitchableAccountsWithCompletion:(void (^)(NSArray<SCUserModel *> *accounts))completion;
+
 /// 读取指定 userId 的自定义头像（当前账号优先命中内存缓存，未设置返回 nil）
 - (nullable UIImage *)avatarImageForUserId:(NSString *)userId;
 
-/// 一键切换到已添加的账号（不撤销原账号云端 Token，同步切换 Go 社交会话并广播 SCUserDidChangeNotification）
+/// 从当前登录会话一键切换到本机已添加且仍有登录授权的账号。
 - (void)switchToSavedAccount:(SCUserModel *)targetUser
                   completion:(nullable void (^)(BOOL ok, NSString * _Nullable errorMessage))completion;
 
-/// 退出登录（仅移除当前账号登录态并注销当前账号云端会话，保留其他已添加账号与 WCDB 业务数据）
+/// 用户选择保留快捷切换：断开当前连接并回到登录页，保留各账号的登录授权，不自动进入主页。
+- (void)returnToLoginKeepingSavedSessions;
+
+/// 退出当前会话并注销其云端凭证，保留本机账号列表、其他账号的会话和 WCDB 数据。
 - (void)logout;
 
 @end

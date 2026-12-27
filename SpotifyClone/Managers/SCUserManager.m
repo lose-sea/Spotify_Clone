@@ -8,7 +8,7 @@
 //     绝不直接保存明文密码；每次注册由 SCPasswordHasher 生成随机盐（salt），再与密码拼接做 SHA-256，
 //     即使本地数据库泄露也无法通过彩虹表反推用户密码。
 //  2. 会话持久化设计：
-//     NSUserDefaults 仅存储当前活跃的 userId（轻量键值），完整用户信息与业务数据全部存 WCDB，
+//     NSUserDefaults 分别存储活跃 userId、已添加账号列表及明确注销标记，用户信息保存在 WCDB，
 //     启动时异步从 WCDB 拉取后再通知 SCLibraryManager 加载对应用户的收藏索引。
 //  3. 游客模式隔离原则：
 //     游客固定使用 userId = @"guest"（isGuest = YES），与正式账号（u_<name> / user_<uuid>）完全隔离；
@@ -28,8 +28,13 @@ NSString *const SCGuestUserId = @"guest";
 NSString *const SCDemoUserId = @"u_demo_spotify";
 /// NSUserDefaults 中用于记录“上次登录 userId”的持久化 Key
 static NSString *const kSCCurrentUserIdDefaultsKey = @"com.spotifyclone.currentUserId";
-/// NSUserDefaults 中用于记录“已添加可快速切换的 userId 有序列表”
+/// 保留旧版有序列表，退出会话不等于移除账号。
 static NSString *const kSCSavedAccountIdsDefaultsKey = @"com.spotifyclone.savedAccountIds";
+
+/// 兼容旧版的退出标记；仅再次正常登录才能恢复该账号的快捷切换资格。
+static NSString *SCRevokedSessionKey(NSString *userId) {
+    return [@"com.spotifyclone.accountRequiresPassword." stringByAppendingString:userId];
+}
 
 @interface SCUserManager ()
 /// 内部可写当前活跃用户模型
@@ -58,13 +63,19 @@ static NSString *const kSCSavedAccountIdsDefaultsKey = @"com.spotifyclone.savedA
 
 /// 启动时读取本地保存的 userId 并异步查库恢复登录态
 - (void)restoreSessionWithCompletion:(void (^)(BOOL))completion {
-    NSString *savedId = [[NSUserDefaults standardUserDefaults] stringForKey: kSCCurrentUserIdDefaultsKey];
-    if (savedId.length == 0) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *savedId = [defaults stringForKey:kSCCurrentUserIdDefaultsKey];
+    if (savedId.length == 0 || [defaults boolForKey:SCRevokedSessionKey(savedId)]) {
         if (completion) completion(NO);
         return;
     }
     __weak typeof(self) weakSelf = self;
     [[SCDatabaseManager sharedManager] fetchUserById:savedId completion:^(SCUserModel * _Nullable user) {
+        // 查库期间若已经退出或切号，旧的恢复请求不能再次激活原账号。
+        if (![[defaults stringForKey:kSCCurrentUserIdDefaultsKey] isEqualToString:savedId]) {
+            if (completion) completion(weakSelf.isLoggedIn);
+            return;
+        }
         weakSelf.cachedAvatarUserId = nil;
         weakSelf.cachedAvatarImage = nil;
         weakSelf.currentUser = user;
@@ -191,8 +202,16 @@ static NSString *const kSCSavedAccountIdsDefaultsKey = @"com.spotifyclone.savedA
     NSString *userId = [NSString stringWithFormat:@"u_%@", trimmedUser.lowercaseString];
     __weak typeof(self) weakSelf = self;
 
+    // 登录请求可能晚于退出或切换操作，旧结果不能重新激活原会话。
+    SCUserModel *sourceUser = self.currentUser;
+    BOOL (^canFinishLogin)(void) = ^BOOL{
+        if (weakSelf.currentUser == sourceUser) return YES;
+        if (completion) completion(nil, @"账号状态已变化，请重新选择");
+        return NO;
+    };
     void (^localLoginFallback)(void) = ^{
         [[SCDatabaseManager sharedManager] fetchUserById:userId completion:^(SCUserModel * _Nullable user) {
+            if (!canFinishLogin()) return;
             if (!user || user.isGuest) {
                 if (completion) completion(nil, @"该用户名尚未注册，请先切换到「注册」创建账号");
                 return;
@@ -208,9 +227,11 @@ static NSString *const kSCSavedAccountIdsDefaultsKey = @"com.spotifyclone.savedA
     };
 
     [[SCSocialAPIClient sharedClient] loginWithAccount:trimmedUser password:password completion:^(NSDictionary * _Nullable json, NSError * _Nullable error) {
+        if (!canFinishLogin()) return;
         if (json && !error) {
             [weakSelf syncCloudUserFromAuthJSON:json rawPassword:password completion:^(SCUserModel * _Nullable user) {
-                if (user) {
+                if (!canFinishLogin()) return;
+                if (user && [user.userId isEqualToString:userId]) {
                     [[SCSocialManager sharedManager] adoptAuthResponse:json];
                     [weakSelf activateUser:user];
                     if (completion) completion(user, nil);
@@ -518,54 +539,70 @@ static NSString *const kSCSavedAccountIdsDefaultsKey = @"com.spotifyclone.savedA
     }
 }
 
-- (void)removeSavedAccountId:(NSString *)userId {
-    if (userId.length == 0) return;
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSArray<NSString *> *existing = [ud stringArrayForKey:kSCSavedAccountIdsDefaultsKey];
-    if (existing.count == 0) return;
-    NSMutableArray<NSString *> *updated = [existing mutableCopy];
-    [updated removeObject:userId];
-    [ud setObject:updated forKey:kSCSavedAccountIdsDefaultsKey];
+- (void)fetchSavedAccountsWithCompletion:(void (^)(NSArray<SCUserModel *> *))completion {
+    NSArray<NSString *> *ids = [[NSUserDefaults standardUserDefaults] stringArrayForKey:kSCSavedAccountIdsDefaultsKey] ?: @[];
+    [[SCDatabaseManager sharedManager] fetchUsersByIds:ids completion:completion];
 }
 
-- (void)fetchSavedAccountsWithCompletion:(void (^)(NSArray<SCUserModel *> *))completion {
-    NSArray<NSString *> *saved = [[NSUserDefaults standardUserDefaults] stringArrayForKey:kSCSavedAccountIdsDefaultsKey] ?: @[];
-    NSMutableArray<NSString *> *ids = [saved mutableCopy];
-    NSString *curId = self.currentUser.userId;
-    if (curId.length > 0 && ![ids containsObject:curId]) {
-        [ids addObject:curId];
-        [[NSUserDefaults standardUserDefaults] setObject:ids forKey:kSCSavedAccountIdsDefaultsKey];
-    }
-    [[SCDatabaseManager sharedManager] fetchUsersByIds:ids completion:completion];
+- (void)fetchSwitchableAccountsWithCompletion:(void (^)(NSArray<SCUserModel *> *))completion {
+    [self fetchSavedAccountsWithCompletion:^(NSArray<SCUserModel *> *accounts) {
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        NSMutableArray<SCUserModel *> *available = [NSMutableArray arrayWithCapacity:accounts.count];
+        for (SCUserModel *account in accounts) {
+            if (![defaults boolForKey:SCRevokedSessionKey(account.userId)]) {
+                [available addObject:account];
+            }
+        }
+        if (completion) completion([available copy]);
+    }];
 }
 
 - (void)switchToSavedAccount:(SCUserModel *)targetUser
                   completion:(nullable void (^)(BOOL, NSString * _Nullable))completion {
-    if (!targetUser || targetUser.userId.length == 0) {
-        if (completion) completion(NO, @"无效的账号");
+    NSString *targetId = targetUser.userId;
+    NSArray<NSString *> *saved = [[NSUserDefaults standardUserDefaults] stringArrayForKey:kSCSavedAccountIdsDefaultsKey];
+    if (!self.currentUser || targetId.length == 0 || ![saved containsObject:targetId]) {
+        if (completion) completion(NO, @"请先登录或添加该账号");
         return;
     }
-    if ([self.currentUser.userId isEqualToString:targetUser.userId]) {
+    if ([self.currentUser.userId isEqualToString:targetId]) {
         if (completion) completion(YES, nil);
         return;
     }
-    __weak typeof(self) weakSelf = self;
-    [[SCDatabaseManager sharedManager] fetchUserById:targetUser.userId completion:^(SCUserModel * _Nullable freshUser) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        SCUserModel *chosen = freshUser ?: targetUser;
-        [strongSelf activateUser:chosen];
-        [[SCSocialManager sharedManager] switchSessionForUser:chosen];
+    SCUserModel *sourceUser = self.currentUser;
+    [[SCDatabaseManager sharedManager] fetchUserById:targetId completion:^(SCUserModel * _Nullable user) {
+        if (!user || self.currentUser != sourceUser) {
+            if (completion) completion(NO, @"账号状态已变化，请重新选择");
+            return;
+        }
+        // 列表加载后账号可能已被彻底退出，切换时再次核对授权。
+        if ([[NSUserDefaults standardUserDefaults] boolForKey:SCRevokedSessionKey(targetId)]) {
+            if (completion) completion(NO, @"该账号已从快捷切换中移除");
+            return;
+        }
+        [self activateUser:user];
+        [[SCSocialManager sharedManager] switchSessionForUser:user];
         if (completion) completion(YES, nil);
     }];
 }
 
-/// 退出登录：仅移除当前账号登录态并注销当前账号云端会话，保留其他已添加账号与 WCDB 数据
+- (void)returnToLoginKeepingSavedSessions {
+    // 和直接切号一样断开 WebSocket、退出房间，保留已经授权的逐账号会话。
+    [[SCSocialManager sharedManager] switchSessionForUser:nil];
+    [self clearCurrentUser];
+}
+
+/// 彻底退出时撤销当前账号的登录授权，但保留账号列表和其他账号的会话。
 - (void)logout {
-    if (self.currentUser.userId.length > 0) {
-        [self removeSavedAccountId:self.currentUser.userId];
+    NSString *uid = self.currentUser.userId;
+    if (uid.length > 0 && !self.currentUser.isGuest && ![uid isEqualToString:SCDemoUserId]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:SCRevokedSessionKey(uid)];
     }
     [[SCSocialManager sharedManager] logoutCloudSession];
+    [self clearCurrentUser];
+}
+
+- (void)clearCurrentUser {
     self.cachedAvatarUserId = nil;
     self.cachedAvatarImage = nil;
     self.currentUser = nil;
@@ -578,7 +615,9 @@ static NSString *const kSCSavedAccountIdsDefaultsKey = @"com.spotifyclone.savedA
     self.cachedAvatarUserId = nil;
     self.cachedAvatarImage = nil;
     self.currentUser = user;
-    [[NSUserDefaults standardUserDefaults] setObject:user.userId forKey:kSCCurrentUserIdDefaultsKey];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults removeObjectForKey:SCRevokedSessionKey(user.userId)];
+    [defaults setObject:user.userId forKey:kSCCurrentUserIdDefaultsKey];
     [self recordSavedAccountId:user.userId];
     [[NSNotificationCenter defaultCenter] postNotificationName:SCUserDidChangeNotification object:user];
 }

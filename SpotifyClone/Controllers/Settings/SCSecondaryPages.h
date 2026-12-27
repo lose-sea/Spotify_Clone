@@ -24,7 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface SCSettingsViewController : UIViewController
 /// 点击“添加账号”行时触发，由上层协调器弹出登录/注册页
 @property (nonatomic, copy, nullable) dispatch_block_t onAddAccountTap;
-/// 点击其他已添加账号行时触发，由上层协调器切换账号并重置主界面
+/// 点击已添加的账号，直接切换到该账号保存的会话。
 @property (nonatomic, copy, nullable) void (^onSwitchAccount)(SCUserModel *account);
 /// 点击“退出登录”行时触发的回调，使用 copy 修饰以将栈 Block 安全拷贝至堆区，由外层路由容器决定如何切换回登录流。
 @property (nonatomic, copy, nullable) dispatch_block_t onLogoutTap;

@@ -127,26 +127,27 @@
     };
 
     
-    // dispatch_block_t  无参无返回值的block
-    // 退出登录的 Block（同时复用在侧边抽屉「退出登录」和设置页「退出登录」按钮中）
+    // 抽屉和设置共用退出流程；点击账号行本身不弹确认或密码框。
     dispatch_block_t performLogout = ^{
-        [[SCMusicPlayerManager sharedManager] pause];   // 暂停音乐
-        [[SCUserManager sharedManager] logout];     // 清理登录状态
-        [weakSelf showLoginFlowAnimated:YES];       // 切换为登录页
-        [SCToast showMessage:@"已退出登录"];     // toast轻提示
+        [weakSelf requestLogoutFromController:weakContainer];
     };
 
     dispatch_block_t openAddAccount = ^{
         [weakSelf presentAddAccountFlowFromViewController:weakContainer];
     };
 
+    __block BOOL switchingAccount = NO;
     void (^switchAccount)(SCUserModel *) = ^(SCUserModel *account) {
-        [[SCMusicPlayerManager sharedManager] pause];
+        if (switchingAccount) return;
+        switchingAccount = YES;
         [[SCUserManager sharedManager] switchToSavedAccount:account completion:^(BOOL ok, NSString * _Nullable errorMessage) {
+            switchingAccount = NO;
+            if (!weakContainer || weakSelf.window.rootViewController != weakContainer) return;
             if (!ok) {
                 [SCToast showMessage:errorMessage ?: @"切换账号失败"];
                 return;
             }
+            [[SCMusicPlayerManager sharedManager] pause];
             [[SCLibraryManager sharedManager] reloadForCurrentUser];
             [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
             [weakSelf showMainInterfaceAnimated:YES];
@@ -210,7 +211,44 @@
     [self switchRootViewController:containerVC animated:animated];
 }
 
-/// 从侧边抽屉全屏弹出登录/注册页以添加新账号，取消时保留当前会话
+/// 多账号时明确区分「返回登录页」和「注销会话」，避免退出后用户不知情地仍能切回。
+- (void)requestLogoutFromController:(UIViewController *)presenter {
+    SCUserManager *manager = [SCUserManager sharedManager];
+    SCUserModel *current = manager.currentUser;
+    if (!current || !presenter) return;
+    __weak typeof(self) weakSelf = self;
+    [manager fetchSwitchableAccountsWithCompletion:^(NSArray<SCUserModel *> *accounts) {
+        if (manager.currentUser != current || weakSelf.window.rootViewController != presenter || presenter.presentedViewController) return;
+        if (accounts.count < 2 || current.isGuest || [current.userId isEqualToString:SCDemoUserId]) {
+            [weakSelf returnToLoginKeepingSessions:NO];
+            return;
+        }
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"保留快捷切换？"
+                                                                       message:@"保留后，登录其他账号即可免密切回。彻底退出会从快捷列表移除当前账号，不会删除本机数据。"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"保留快捷切换并返回登录页" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [weakSelf returnToLoginKeepingSessions:YES];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"彻底退出当前账号" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+            [weakSelf returnToLoginKeepingSessions:NO];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [presenter presentViewController:alert animated:YES completion:nil];
+    }];
+}
+
+- (void)returnToLoginKeepingSessions:(BOOL)keepSessions {
+    [[SCMusicPlayerManager sharedManager] pause];
+    if (keepSessions) {
+        [[SCUserManager sharedManager] returnToLoginKeepingSavedSessions];
+    } else {
+        [[SCUserManager sharedManager] logout];
+    }
+    [self showLoginFlowAnimated:YES];
+    [SCToast showMessage:keepSessions ? @"已保留快捷切换" : @"已退出登录"];
+}
+
+/// 从设置页全屏弹出登录/注册页以添加新账号，取消时保留当前会话
 - (void)presentAddAccountFlowFromViewController:(UIViewController *)presenter {
     SCLoginWelcomeViewController *welcomeVC = [[SCLoginWelcomeViewController alloc] init];
     welcomeVC.isAddAccountMode = YES;
