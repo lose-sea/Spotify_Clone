@@ -92,15 +92,7 @@ CREATE TABLE IF NOT EXISTS blocks (
   CHECK (blocker_id != blocked_id)
 );
 
-CREATE TABLE IF NOT EXISTS now_playing (
-  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  track_json TEXT NOT NULL DEFAULT '',
-  is_playing INTEGER NOT NULL DEFAULT 0,
-  position_ms INTEGER NOT NULL DEFAULT 0,
-  visibility TEXT NOT NULL DEFAULT 'friends',
-  incognito INTEGER NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL DEFAULT 0
-);
+DROP TABLE IF EXISTS now_playing;
 
 CREATE TABLE IF NOT EXISTS conversations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

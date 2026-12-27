@@ -18,15 +18,6 @@ type UserStatus struct {
 	UpdatedAt int64  `json:"updatedAtMs"`
 }
 
-type NowPlaying struct {
-	Track       *Track `json:"track,omitempty"`
-	IsPlaying   bool   `json:"isPlaying"`
-	PositionMs  int64  `json:"positionMs"`
-	Visibility  string `json:"visibility"`
-	Incognito   bool   `json:"incognito"`
-	UpdatedAtMs int64  `json:"updatedAtMs"`
-}
-
 type UserDTO struct {
 	UserID       int64       `json:"userId"`
 	Username     string      `json:"username"`
@@ -42,7 +33,6 @@ type UserDTO struct {
 	FollowingCnt int64       `json:"followingCount"`
 	FriendCnt    int64       `json:"friendCount"`
 	Status       *UserStatus `json:"status,omitempty"`
-	NowPlaying   *NowPlaying `json:"nowPlaying,omitempty"`
 	LastSeenMs   int64       `json:"lastSeenMs"`
 }
 

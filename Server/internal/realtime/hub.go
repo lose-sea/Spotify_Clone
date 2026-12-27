@@ -27,12 +27,13 @@ type Client struct {
 }
 
 type Hub struct {
-	db          *sql.DB
-	jwtSecret   string
-	mu          sync.RWMutex
-	userClients map[int64]map[*Client]bool
-	roomClients map[int64]map[*Client]bool
-	upgrader    websocket.Upgrader
+	db            *sql.DB
+	jwtSecret     string
+	mu            sync.RWMutex
+	userClients   map[int64]map[*Client]bool
+	roomClients   map[int64]map[*Client]bool
+	upgrader      websocket.Upgrader
+	OnUserOffline func(userID int64)
 }
 
 func NewHub(database *sql.DB, jwtSecret string) *Hub {
@@ -75,8 +76,12 @@ func (h *Hub) HandleWS(c *gin.Context) {
 		userID: userID,
 		send:   make(chan []byte, 64),
 	}
-	h.register(client)
-	_, _ = h.db.Exec(`UPDATE users SET last_seen_at = ? WHERE id = ?`, time.Now().UnixMilli(), userID)
+	now := time.Now().UnixMilli()
+	becameOnline := h.register(client)
+	_, _ = h.db.Exec(`UPDATE users SET last_seen_at = ? WHERE id = ?`, now, userID)
+	if becameOnline {
+		h.broadcastPresence(userID, true, now)
+	}
 
 	// 自动订阅该用户当前所在的未关闭房间
 	rows, err := h.db.Query(`
@@ -103,21 +108,25 @@ func (h *Hub) HandleWS(c *gin.Context) {
 	go client.readPump()
 }
 
-func (h *Hub) register(c *Client) {
+func (h *Hub) register(c *Client) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.userClients[c.userID] == nil {
 		h.userClients[c.userID] = make(map[*Client]bool)
 	}
+	becameOnline := len(h.userClients[c.userID]) == 0
 	h.userClients[c.userID][c] = true
+	return becameOnline
 }
 
 func (h *Hub) unregister(c *Client) {
+	becameOffline := false
 	h.mu.Lock()
 	if set, ok := h.userClients[c.userID]; ok {
 		delete(set, c)
 		if len(set) == 0 {
 			delete(h.userClients, c.userID)
+			becameOffline = true
 		}
 	}
 	for rid, set := range h.roomClients {
@@ -130,7 +139,61 @@ func (h *Hub) unregister(c *Client) {
 	}
 	h.mu.Unlock()
 	c.close()
-	_, _ = h.db.Exec(`UPDATE users SET last_seen_at = ? WHERE id = ?`, time.Now().UnixMilli(), c.userID)
+	now := time.Now().UnixMilli()
+	_, _ = h.db.Exec(`UPDATE users SET last_seen_at = ? WHERE id = ?`, now, c.userID)
+	if becameOffline {
+		h.broadcastPresence(c.userID, false, now)
+		if h.OnUserOffline != nil {
+			h.OnUserOffline(c.userID)
+		}
+	}
+}
+
+// presenceAudience 查询所有可能展示该用户头像/在线状态的对象（锁外执行 SQL）。
+func (h *Hub) presenceAudience(userID int64) []int64 {
+	rows, err := h.db.Query(`
+		SELECT DISTINCT other_id FROM (
+			SELECT follower_id AS other_id FROM follows WHERE followee_id = ?
+			UNION
+			SELECT followee_id AS other_id FROM follows WHERE follower_id = ?
+			UNION
+			SELECT cm2.user_id AS other_id
+			FROM conversation_members cm1
+			JOIN conversation_members cm2 ON cm1.conversation_id = cm2.conversation_id
+			WHERE cm1.user_id = ? AND cm2.user_id != ?
+			UNION
+			SELECT rm2.user_id AS other_id
+			FROM room_members rm1
+			JOIN room_members rm2 ON rm1.room_id = rm2.room_id
+			JOIN rooms r ON r.id = rm1.room_id AND r.is_closed = 0
+			WHERE rm1.user_id = ? AND rm2.user_id != ?
+		) WHERE other_id != ?`,
+		userID, userID, userID, userID, userID, userID, userID,
+	)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (h *Hub) broadcastPresence(userID int64, isOnline bool, lastSeenMs int64) {
+	audience := h.presenceAudience(userID)
+	if len(audience) == 0 {
+		return
+	}
+	h.SendToUsers(audience, "social.presence", map[string]interface{}{
+		"userId":     userID,
+		"isOnline":   isOnline,
+		"lastSeenMs": lastSeenMs,
+	})
 }
 
 func (h *Hub) addClientToRoom(c *Client, roomID int64) {
@@ -219,6 +282,26 @@ func (h *Hub) BroadcastRoom(roomID int64, event string, data interface{}) {
 	targets := make([]*Client, 0, len(set))
 	for c := range set {
 		targets = append(targets, c)
+	}
+	h.mu.RUnlock()
+
+	for _, c := range targets {
+		c.enqueueRaw(raw)
+	}
+}
+
+// BroadcastAll 向当前所有在线 WebSocket 连接广播事件（如房间大厅创建/关闭/人数变更）。
+func (h *Hub) BroadcastAll(event string, data interface{}) {
+	raw, err := json.Marshal(Envelope{Event: event, Data: data})
+	if err != nil {
+		return
+	}
+	h.mu.RLock()
+	targets := make([]*Client, 0)
+	for _, set := range h.userClients {
+		for c := range set {
+			targets = append(targets, c)
+		}
 	}
 	h.mu.RUnlock()
 

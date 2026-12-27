@@ -18,7 +18,6 @@
 #import "../Controllers/Settings/SCSecondaryPages.h"
 #import "../Controllers/Settings/SCListeningStatsViewController.h"
 #import "../Controllers/Social/SCFriendsViewController.h"
-#import "../Controllers/Social/SCChatViewController.h"
 #import "../Controllers/Social/SCListenRoomViewController.h"
 #import "../Managers/SCUserManager.h"
 #import "../Managers/SCSocialManager.h"
@@ -82,7 +81,7 @@
     nav.navigationBarHidden = YES;
 
     __weak typeof(self) weakSelf = self;
-
+    
     // 登录或注册成功回调：通过 Coordinator 统一切换到主界面，LoginVC 自身完全不需要知道主界面类的存在
     welcomeVC.onAuthSuccess = ^(SCUserModel *user, BOOL isRegister) {
         // 刷新当前用户的本地数据/曲库与收听统计
@@ -137,6 +136,33 @@
         [SCToast showMessage:@"已退出登录"];     // toast轻提示
     };
 
+    dispatch_block_t openAddAccount = ^{
+        [weakSelf presentAddAccountFlowFromViewController:weakContainer];
+    };
+
+    void (^switchAccount)(SCUserModel *) = ^(SCUserModel *account) {
+        [[SCMusicPlayerManager sharedManager] pause];
+        [[SCUserManager sharedManager] switchToSavedAccount:account completion:^(BOOL ok, NSString * _Nullable errorMessage) {
+            if (!ok) {
+                [SCToast showMessage:errorMessage ?: @"切换账号失败"];
+                return;
+            }
+            [[SCLibraryManager sharedManager] reloadForCurrentUser];
+            [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
+            [weakSelf showMainInterfaceAnimated:YES];
+            NSString *name = account.nickname.length > 0 ? account.nickname : (account.isGuest ? @"游客 (Guest)" : account.userId);
+            [SCToast showMessage:[NSString stringWithFormat:@"已切换账号：%@", name]];
+        }];
+    };
+
+    SCSettingsViewController *(^makeSettingsVC)(void) = ^{
+        SCSettingsViewController *settingsVC = [[SCSettingsViewController alloc] init];
+        settingsVC.onLogoutTap = performLogout;
+        settingsVC.onAddAccountTap = openAddAccount;
+        settingsVC.onSwitchAccount = switchAccount;
+        return settingsVC;
+    };
+
     // 侧滑抽屉菜单点击路由：收起抽屉后，在当前激活的 Tab 导航栈中 Push 对应二级页面
     drawerVC.onMenuAction = ^(SCDrawerMenuAction action) {
         [weakContainer closeDrawerAnimated:YES];        // 无论点击哪一项,都先收起抽屉
@@ -144,9 +170,7 @@
             case SCDrawerMenuActionProfile: {   // 个人资料
                 SCProfileViewController *profileVC = [[SCProfileViewController alloc] init];
                 profileVC.onOpenSettingsTap = ^{
-                    SCSettingsViewController *settingsVC = [[SCSettingsViewController alloc] init];
-                    settingsVC.onLogoutTap = performLogout;
-                    [weakTab pushViewControllerInActiveTab:settingsVC];
+                    [weakTab pushViewControllerInActiveTab:makeSettingsVC()];
                 };
                 [weakTab pushViewControllerInActiveTab:profileVC];
                 break;
@@ -160,18 +184,8 @@
             case SCDrawerMenuActionDownloads:           // 下载内容
                 [weakTab pushViewControllerInActiveTab:[[SCDownloadViewController alloc] init]];
                 break;
-            case SCDrawerMenuActionSettings: {
-                SCSettingsViewController *settingsVC = [[SCSettingsViewController alloc] init];
-                settingsVC.onLogoutTap = performLogout;
-                [weakTab pushViewControllerInActiveTab:settingsVC];
-                break;
-            }
-            case SCDrawerMenuActionMessages:
-                if ([SCSocialManager sharedManager].isCloudSessionActive) {
-                    [weakTab pushViewControllerInActiveTab:[[SCConversationsViewController alloc] init]];
-                } else {
-                    [SCToast showMessage:@"请先连接 Go 社交后端并使用正式/演示账号登录"];
-                }
+            case SCDrawerMenuActionSettings:
+                [weakTab pushViewControllerInActiveTab:makeSettingsVC()];
                 break;
             case SCDrawerMenuActionFriends:
                 if ([SCSocialManager sharedManager].isCloudSessionActive) {
@@ -194,6 +208,45 @@
     };
 
     [self switchRootViewController:containerVC animated:animated];
+}
+
+/// 从侧边抽屉全屏弹出登录/注册页以添加新账号，取消时保留当前会话
+- (void)presentAddAccountFlowFromViewController:(UIViewController *)presenter {
+    SCLoginWelcomeViewController *welcomeVC = [[SCLoginWelcomeViewController alloc] init];
+    welcomeVC.isAddAccountMode = YES;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:welcomeVC];
+    nav.navigationBarHidden = YES;
+    nav.modalPresentationStyle = UIModalPresentationFullScreen;
+
+    __weak typeof(self) weakSelf = self;
+    __weak UINavigationController *weakNav = nav;
+
+    welcomeVC.onCancelTap = ^{
+        [weakNav dismissViewControllerAnimated:YES completion:nil];
+    };
+
+    welcomeVC.onAuthSuccess = ^(SCUserModel *user, BOOL isRegister) {
+        [[SCMusicPlayerManager sharedManager] pause];
+        [[SCLibraryManager sharedManager] reloadForCurrentUser];
+        [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
+        [weakSelf showMainInterfaceAnimated:YES];
+        NSString *msg = isRegister
+            ? [NSString stringWithFormat:@"已注册并切换为 %@", user.nickname]
+            : [NSString stringWithFormat:@"已添加并切换为 %@", user.nickname];
+        [SCToast showMessage:msg];
+    };
+
+    welcomeVC.onGuestContinueTap = ^{
+        [[SCMusicPlayerManager sharedManager] pause];
+        [[SCUserManager sharedManager] loginAsGuestWithCompletion:^(__unused SCUserModel *user) {
+            [[SCLibraryManager sharedManager] reloadForCurrentUser];
+            [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
+            [weakSelf showMainInterfaceAnimated:YES];
+            [SCToast showMessage:@"已切换为游客身份"];
+        }];
+    };
+
+    [presenter presentViewController:nav animated:YES completion:nil];
 }
 
 

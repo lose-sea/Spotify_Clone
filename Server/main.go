@@ -17,6 +17,7 @@ import (
 func NewRouter(database *sql.DB, cfg *config.Config) (*gin.Engine, *realtime.Hub) {
 	hub := realtime.NewHub(database, cfg.JWTSecret)
 	h := handler.New(database, hub, cfg)
+	hub.OnUserOffline = h.HandleUserOffline
 
 	r := gin.Default()
 	r.Use(func(c *gin.Context) {
@@ -62,13 +63,11 @@ func NewRouter(database *sql.DB, cfg *config.Config) (*gin.Engine, *realtime.Hub
 			protected.GET("/social/friends", h.GetFriends)
 			protected.GET("/social/following", h.GetFollowing)
 			protected.GET("/social/followers", h.GetFollowers)
-			protected.GET("/social/activity", h.GetActivity)
 			protected.POST("/social/block/:userId", h.BlockUser)
 			protected.DELETE("/social/block/:userId", h.UnblockUser)
 
 			protected.PUT("/status", h.UpdateStatus)
 			protected.DELETE("/status", h.ClearStatus)
-			protected.PUT("/now-playing", h.UpdateNowPlaying)
 
 			protected.GET("/dm/conversations", h.ListConversations)
 			protected.POST("/dm/conversations", h.OpenConversation)
@@ -103,6 +102,11 @@ func main() {
 	if err := db.Seed(database); err != nil {
 		log.Fatalf("failed to seed db: %v", err)
 	}
+
+	// 启动瞬间无在线连接，清理上次进程残留或种子数据中的离线房间成员并关闭空房间
+	now := time.Now().UnixMilli()
+	_, _ = database.Exec(`DELETE FROM room_members`)
+	_, _ = database.Exec(`UPDATE rooms SET is_closed = 1, is_playing = 0, updated_at = ? WHERE is_closed = 0`, now)
 
 	r, _ := NewRouter(database, cfg)
 	addr := ":" + cfg.Port

@@ -244,13 +244,6 @@ static NSString *const kSCSocialBaseURLDefaultsKey = @"com.spotifyclone.social.b
     }];
 }
 
-- (void)fetchActivityWithCompletion:(void (^)(NSArray<SCSocialUser *> * _Nullable, NSError * _Nullable))completion {
-    __weak typeof(self) weakSelf = self;
-    [self requestMethod:@"GET" path:@"/api/v1/social/activity" body:nil auth:YES allowRetry:YES completion:^(NSDictionary *json, NSError *error) {
-        if (completion) completion(error ? nil : [weakSelf parseUsers:json[@"users"]], error);
-    }];
-}
-
 - (void)blockUserId:(int64_t)userId completion:(void (^)(BOOL, NSError * _Nullable))completion {
     NSString *path = [NSString stringWithFormat:@"/api/v1/social/block/%lld", userId];
     [self requestMethod:@"POST" path:path body:@{} auth:YES allowRetry:YES completion:^(__unused NSDictionary *json, NSError *error) {
@@ -258,7 +251,7 @@ static NSString *const kSCSocialBaseURLDefaultsKey = @"com.spotifyclone.social.b
     }];
 }
 
-#pragma mark - Status & Now Playing
+#pragma mark - Status
 
 - (void)updateStatusEmoji:(NSString *)emoji text:(NSString *)text isBusy:(BOOL)isBusy completion:(void (^)(SCSocialStatus * _Nullable, NSError * _Nullable))completion {
     NSDictionary *body = @{@"emoji": emoji ?: @"", @"text": text ?: @"", @"isBusy": @(isBusy)};
@@ -270,19 +263,6 @@ static NSString *const kSCSocialBaseURLDefaultsKey = @"com.spotifyclone.social.b
 - (void)clearStatusWithCompletion:(void (^)(BOOL, NSError * _Nullable))completion {
     [self requestMethod:@"DELETE" path:@"/api/v1/status" body:nil auth:YES allowRetry:YES completion:^(__unused NSDictionary *json, NSError *error) {
         if (completion) completion(error == nil, error);
-    }];
-}
-
-- (void)reportNowPlayingTrack:(nullable SCSocialTrack *)track isPlaying:(BOOL)isPlaying positionMs:(int64_t)positionMs incognito:(BOOL)incognito completion:(nullable void (^)(NSError * _Nullable))completion {
-    NSMutableDictionary *body = [@{
-        @"isPlaying": @(isPlaying),
-        @"positionMs": @(positionMs),
-        @"visibility": @"friends",
-        @"incognito": @(incognito)
-    } mutableCopy];
-    if (track) body[@"track"] = [track toDictionary];
-    [self requestMethod:@"PUT" path:@"/api/v1/now-playing" body:body auth:YES allowRetry:YES completion:^(__unused NSDictionary *json, NSError *error) {
-        if (completion) completion(error);
     }];
 }
 

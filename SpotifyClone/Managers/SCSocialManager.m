@@ -8,27 +8,31 @@
 #import "../Services/SCSocialAPIClient.h"
 #import "../Services/SCRealtimeClient.h"
 #import "../Utils/SCToast.h"
+#import <UIKit/UIKit.h>
 
 NSNotificationName const SCSocialStateDidUpdateNotification = @"SCSocialStateDidUpdateNotification";
+NSNotificationName const SCSocialPresenceDidChangeNotification = @"SCSocialPresenceDidChangeNotification";
 NSNotificationName const SCSocialMessageDidReceiveNotification = @"SCSocialMessageDidReceiveNotification";
 NSNotificationName const SCSocialRoomDidUpdateNotification = @"SCSocialRoomDidUpdateNotification";
 NSNotificationName const SCSocialRoomChatDidReceiveNotification = @"SCSocialRoomChatDidReceiveNotification";
 
 static NSString *const kSCSocialAccessTokenKey = @"com.spotifyclone.social.accessToken";
 static NSString *const kSCSocialRefreshTokenKey = @"com.spotifyclone.social.refreshToken";
-static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incognito";
+static NSString *const kSCSocialTokenMapKey = @"com.spotifyclone.social.tokenMap";
+static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.social.seenFollowerIdsMap";
 
 @interface SCSocialManager ()
 @property (nonatomic, assign, readwrite, getter=isCloudSessionActive) BOOL cloudSessionActive;
+@property (nonatomic, copy, nullable) NSString *activeLocalUserId;
 @property (nonatomic, strong, readwrite, nullable) SCSocialUser *meProfile;
 @property (nonatomic, copy, readwrite) NSArray<SCSocialUser *> *friends;
 @property (nonatomic, copy, readwrite) NSArray<SCSocialUser *> *following;
 @property (nonatomic, copy, readwrite) NSArray<SCSocialUser *> *followers;
-@property (nonatomic, copy, readwrite) NSArray<SCSocialUser *> *activityFeed;
 @property (nonatomic, copy, readwrite) NSArray<SCSocialConversation *> *conversations;
 @property (nonatomic, copy, readwrite) NSArray<SCSocialRoom *> *rooms;
 @property (nonatomic, assign, readwrite) NSInteger totalUnreadCount;
-@property (nonatomic, assign, readwrite) BOOL incognitoListening;
+@property (nonatomic, assign, readwrite) NSInteger unreadFollowerCount;
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *pendingNewFollowerIds;
 
 @property (nonatomic, strong, readwrite, nullable) SCSocialRoom *activeRoom;
 @property (nonatomic, copy, readwrite) NSArray<SCSocialMessage *> *activeRoomMessages;
@@ -38,7 +42,6 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 @property (nonatomic, copy, nullable) NSString *pendingSeekSongId;
 @property (nonatomic, assign) int64_t lastAutoEndedStateVersion;
 @property (nonatomic, strong, nullable) NSTimer *driftTimer;
-@property (nonatomic, strong, nullable) NSTimer *nowPlayingDebounceTimer;
 @end
 
 @implementation SCSocialManager
@@ -58,12 +61,11 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
         _friends = @[];
         _following = @[];
         _followers = @[];
-        _activityFeed = @[];
         _conversations = @[];
         _rooms = @[];
         _activeRoomMessages = @[];
         _lastAutoEndedStateVersion = -1;
-        _incognitoListening = [[NSUserDefaults standardUserDefaults] boolForKey:kSCSocialIncognitoKey];
+        _pendingNewFollowerIds = [NSMutableSet set];
 
         __weak typeof(self) weakSelf = self;
         [SCSocialAPIClient sharedClient].onTokensUpdated = ^(NSString *accessToken, NSString *refreshToken) {
@@ -82,18 +84,22 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
         [nc addObserver:self selector:@selector(handleRealtimeStateChange) name:SCRealtimeConnectionStateDidChangeNotification object:nil];
         [nc addObserver:self selector:@selector(handleLocalPlayerTrackOrStateChange) name:SCPlayerTrackDidChangeNotification object:nil];
         [nc addObserver:self selector:@selector(handleLocalPlayerTrackOrStateChange) name:SCPlayerStateDidChangeNotification object:nil];
+        [nc addObserver:self selector:@selector(handleAppWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
     }
     return self;
 }
 
 - (void)dealloc {
     [self.driftTimer invalidate];
-    [self.nowPlayingDebounceTimer invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (BOOL)isRealtimeConnected {
     return [SCRealtimeClient sharedClient].isConnected;
+}
+
+- (BOOL)hasSocialRedDot {
+    return self.cloudSessionActive && (self.totalUnreadCount > 0 || self.unreadFollowerCount > 0);
 }
 
 - (BOOL)isActiveRoomHost {
@@ -109,19 +115,77 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 #pragma mark - Token & Session Lifecycle
 
 - (void)saveTokens:(NSString *)access refresh:(NSString *)refresh {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud setObject:access forKey:kSCSocialAccessTokenKey];
-    [ud setObject:refresh forKey:kSCSocialRefreshTokenKey];
-    [SCSocialAPIClient sharedClient].accessToken = access;
-    [SCSocialAPIClient sharedClient].refreshToken = refresh;
+    [self saveTokens:access refresh:refresh forLocalUserId:self.activeLocalUserId];
 }
 
-- (void)clearTokens {
+- (void)saveTokens:(NSString *)access refresh:(NSString *)refresh forLocalUserId:(nullable NSString *)localUserId {
+    if (access.length == 0) return;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setObject:access forKey:kSCSocialAccessTokenKey];
+    [ud setObject:(refresh ?: @"") forKey:kSCSocialRefreshTokenKey];
+    if (localUserId.length > 0) {
+        NSDictionary *rawMap = [ud dictionaryForKey:kSCSocialTokenMapKey];
+        NSMutableDictionary *map = rawMap ? [rawMap mutableCopy] : [NSMutableDictionary dictionary];
+        map[localUserId] = @{@"accessToken": access, @"refreshToken": (refresh ?: @"")};
+        [ud setObject:map forKey:kSCSocialTokenMapKey];
+    }
+    [SCSocialAPIClient sharedClient].accessToken = access;
+    [SCSocialAPIClient sharedClient].refreshToken = refresh ?: @"";
+}
+
+- (nullable NSDictionary<NSString *, NSString *> *)tokenEntryForLocalUserId:(nullable NSString *)localUserId {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSDictionary *rawMap = [ud dictionaryForKey:kSCSocialTokenMapKey];
+    if (localUserId.length > 0 && [rawMap[localUserId] isKindOfClass:[NSDictionary class]]) {
+        return rawMap[localUserId];
+    }
+    // 兼容单账号升级：仅当 tokenMap 为空时才回退读取旧全局键
+    if (rawMap.count == 0) {
+        NSString *access = [ud stringForKey:kSCSocialAccessTokenKey];
+        NSString *refresh = [ud stringForKey:kSCSocialRefreshTokenKey] ?: @"";
+        if (access.length > 0) {
+            return @{@"accessToken": access, @"refreshToken": refresh};
+        }
+    }
+    return nil;
+}
+
+- (void)removeTokensForLocalUserId:(nullable NSString *)localUserId {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if (localUserId.length > 0) {
+        NSDictionary *rawMap = [ud dictionaryForKey:kSCSocialTokenMapKey];
+        if (rawMap) {
+            NSMutableDictionary *map = [rawMap mutableCopy];
+            [map removeObjectForKey:localUserId];
+            [ud setObject:map forKey:kSCSocialTokenMapKey];
+        }
+    }
     [ud removeObjectForKey:kSCSocialAccessTokenKey];
     [ud removeObjectForKey:kSCSocialRefreshTokenKey];
     [SCSocialAPIClient sharedClient].accessToken = nil;
     [SCSocialAPIClient sharedClient].refreshToken = nil;
+}
+
+- (void)detachCloudSessionPreservingTokens {
+    [self stopDriftTimer];
+    if (self.activeRoom) {
+        [[SCSocialAPIClient sharedClient] leaveRoomWithId:self.activeRoom.roomId completion:nil];
+    }
+    [[SCRealtimeClient sharedClient] disconnect];
+    [SCSocialAPIClient sharedClient].accessToken = nil;
+    [SCSocialAPIClient sharedClient].refreshToken = nil;
+    self.cloudSessionActive = NO;
+    self.meProfile = nil;
+    self.friends = @[];
+    self.following = @[];
+    self.followers = @[];
+    self.conversations = @[];
+    self.rooms = @[];
+    self.activeRoom = nil;
+    self.activeRoomMessages = @[];
+    self.totalUnreadCount = 0;
+    self.unreadFollowerCount = 0;
+    [self.pendingNewFollowerIds removeAllObjects];
 }
 
 - (void)adoptAuthResponse:(NSDictionary *)authJSON {
@@ -129,8 +193,15 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
     NSString *refresh = authJSON[@"refreshToken"];
     if (![access isKindOfClass:[NSString class]] || access.length == 0) return;
 
-    [self saveTokens:access refresh:(refresh ?: @"")];
     SCSocialUser *me = [SCSocialUser fromDictionary:authJSON[@"user"]];
+    NSString *localUserId = me.username.length > 0
+        ? [NSString stringWithFormat:@"u_%@", me.username.lowercaseString]
+        : self.activeLocalUserId;
+
+    // 切走前一个账号时不撤销其 Refresh Token，以便后续一键切回
+    [self detachCloudSessionPreservingTokens];
+    self.activeLocalUserId = localUserId;
+    [self saveTokens:access refresh:(refresh ?: @"") forLocalUserId:localUserId];
     if (me) self.meProfile = me;
     self.cloudSessionActive = YES;
     [[SCRealtimeClient sharedClient] connectWithAccessToken:access];
@@ -139,60 +210,100 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 }
 
 - (void)restoreSessionForUser:(nullable SCUserModel *)user {
+    [self switchSessionForUser:user];
+}
+
+- (void)switchSessionForUser:(nullable SCUserModel *)user {
+    [self detachCloudSessionPreservingTokens];
     if (!user || user.isGuest) {
-        [self logoutCloudSession];
-        return;
-    }
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSString *access = [ud stringForKey:kSCSocialAccessTokenKey];
-    NSString *refresh = [ud stringForKey:kSCSocialRefreshTokenKey];
-    if (access.length == 0) {
-        self.cloudSessionActive = NO;
+        self.activeLocalUserId = nil;
         [self postStateUpdated];
         return;
     }
+
+    NSString *expectedUid = user.userId;
+    self.activeLocalUserId = expectedUid;
+    NSDictionary *entry = [self tokenEntryForLocalUserId:expectedUid];
+    NSString *access = entry[@"accessToken"];
+    NSString *refresh = entry[@"refreshToken"] ?: @"";
+
+    if (access.length == 0) {
+        if ([expectedUid isEqualToString:@"u_demo_spotify"]) {
+            __weak typeof(self) weakSelf = self;
+            [[SCSocialAPIClient sharedClient] demoLoginWithCompletion:^(NSDictionary * _Nullable json, NSError * _Nullable error) {
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf || ![strongSelf.activeLocalUserId isEqualToString:expectedUid]) return;
+                if (json && !error) {
+                    [strongSelf adoptAuthResponse:json];
+                } else {
+                    [strongSelf postStateUpdated];
+                }
+            }];
+            return;
+        }
+        [self postStateUpdated];
+        return;
+    }
+
     [SCSocialAPIClient sharedClient].accessToken = access;
     [SCSocialAPIClient sharedClient].refreshToken = refresh;
 
     __weak typeof(self) weakSelf = self;
     [[SCSocialAPIClient sharedClient] fetchMeWithCompletion:^(SCSocialUser * _Nullable me, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        if (error || !me) {
+        if (!strongSelf || ![strongSelf.activeLocalUserId isEqualToString:expectedUid]) return;
+        NSString *meLocalUid = me.username.length > 0 ? [NSString stringWithFormat:@"u_%@", me.username.lowercaseString] : @"";
+        if (error || !me || (meLocalUid.length > 0 && ![meLocalUid isEqualToString:expectedUid])) {
             strongSelf.cloudSessionActive = NO;
+            [SCSocialAPIClient sharedClient].accessToken = nil;
+            [SCSocialAPIClient sharedClient].refreshToken = nil;
             [strongSelf postStateUpdated];
             return;
         }
+        NSString *latestAccess = [SCSocialAPIClient sharedClient].accessToken ?: access;
+        NSString *latestRefresh = [SCSocialAPIClient sharedClient].refreshToken ?: refresh;
+        [strongSelf saveTokens:latestAccess refresh:latestRefresh forLocalUserId:expectedUid];
         strongSelf.meProfile = me;
         strongSelf.cloudSessionActive = YES;
-        [[SCRealtimeClient sharedClient] connectWithAccessToken:[SCSocialAPIClient sharedClient].accessToken ?: access];
+        [[SCRealtimeClient sharedClient] connectWithAccessToken:latestAccess];
         [strongSelf refreshAllDataWithCompletion:nil];
         [strongSelf postStateUpdated];
     }];
 }
 
 - (void)reconnectCloudSessionWithCompletion:(nullable void (^)(BOOL ok))completion {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSString *access = [ud stringForKey:kSCSocialAccessTokenKey];
+    NSString *expectedUid = self.activeLocalUserId;
+    NSDictionary *entry = [self tokenEntryForLocalUserId:expectedUid];
+    NSString *access = entry[@"accessToken"];
+    NSString *refresh = entry[@"refreshToken"] ?: @"";
     if (access.length == 0) {
         if (completion) completion(NO);
         return;
     }
     [SCSocialAPIClient sharedClient].accessToken = access;
-    [SCSocialAPIClient sharedClient].refreshToken = [ud stringForKey:kSCSocialRefreshTokenKey];
+    [SCSocialAPIClient sharedClient].refreshToken = refresh;
     __weak typeof(self) weakSelf = self;
     [[SCSocialAPIClient sharedClient] fetchMeWithCompletion:^(SCSocialUser * _Nullable me, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
+        if (expectedUid.length > 0 && ![strongSelf.activeLocalUserId isEqualToString:expectedUid]) {
+            if (completion) completion(NO);
+            return;
+        }
         if (error || !me) {
             strongSelf.cloudSessionActive = NO;
             [strongSelf postStateUpdated];
             if (completion) completion(NO);
             return;
         }
+        NSString *latestAccess = [SCSocialAPIClient sharedClient].accessToken ?: access;
+        NSString *latestRefresh = [SCSocialAPIClient sharedClient].refreshToken ?: refresh;
+        if (expectedUid.length > 0) {
+            [strongSelf saveTokens:latestAccess refresh:latestRefresh forLocalUserId:expectedUid];
+        }
         strongSelf.meProfile = me;
         strongSelf.cloudSessionActive = YES;
-        [[SCRealtimeClient sharedClient] connectWithAccessToken:[SCSocialAPIClient sharedClient].accessToken ?: access];
+        [[SCRealtimeClient sharedClient] connectWithAccessToken:latestAccess];
         [strongSelf refreshAllDataWithCompletion:^{
             if (completion) completion(YES);
         }];
@@ -200,30 +311,17 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 }
 
 - (void)logoutCloudSession {
-    [self stopDriftTimer];
-    [self.nowPlayingDebounceTimer invalidate];
-    self.nowPlayingDebounceTimer = nil;
-
+    NSString *uid = self.activeLocalUserId;
     NSString *rt = [SCSocialAPIClient sharedClient].refreshToken;
-    if (self.activeRoom) {
-        [[SCSocialAPIClient sharedClient] leaveRoomWithId:self.activeRoom.roomId completion:nil];
+    if (rt.length == 0 && uid.length > 0) {
+        rt = [self tokenEntryForLocalUserId:uid][@"refreshToken"];
     }
+    [self detachCloudSessionPreservingTokens];
     if (rt.length > 0) {
         [[SCSocialAPIClient sharedClient] logoutWithRefreshToken:rt completion:nil];
     }
-    [[SCRealtimeClient sharedClient] disconnect];
-    [self clearTokens];
-    self.cloudSessionActive = NO;
-    self.meProfile = nil;
-    self.friends = @[];
-    self.following = @[];
-    self.followers = @[];
-    self.activityFeed = @[];
-    self.conversations = @[];
-    self.rooms = @[];
-    self.activeRoom = nil;
-    self.activeRoomMessages = @[];
-    self.totalUnreadCount = 0;
+    [self removeTokensForLocalUserId:uid];
+    self.activeLocalUserId = nil;
     [self postStateUpdated];
 }
 
@@ -241,7 +339,7 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
         dispatch_group_leave(g);
     }];
     dispatch_group_enter(g);
-    [self refreshFriendsAndActivityWithCompletion:^{ dispatch_group_leave(g); }];
+    [self refreshFriendsWithCompletion:^{ dispatch_group_leave(g); }];
     dispatch_group_enter(g);
     [self refreshConversationsWithCompletion:^{ dispatch_group_leave(g); }];
     dispatch_group_enter(g);
@@ -253,7 +351,7 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
     });
 }
 
-- (void)refreshFriendsAndActivityWithCompletion:(nullable dispatch_block_t)completion {
+- (void)refreshFriendsWithCompletion:(nullable dispatch_block_t)completion {
     if (!self.cloudSessionActive) { if (completion) completion(); return; }
     dispatch_group_t g = dispatch_group_create();
     SCSocialAPIClient *api = [SCSocialAPIClient sharedClient];
@@ -273,16 +371,85 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
         if (users) self.followers = users;
         dispatch_group_leave(g);
     }];
-    dispatch_group_enter(g);
-    [api fetchActivityWithCompletion:^(NSArray<SCSocialUser *> *users, __unused NSError *e) {
-        if (users) self.activityFeed = users;
-        dispatch_group_leave(g);
-    }];
 
     dispatch_group_notify(g, dispatch_get_main_queue(), ^{
+        if (self.meProfile) {
+            self.meProfile.friendCount = (NSInteger)self.friends.count;
+            self.meProfile.followingCount = (NSInteger)self.following.count;
+            self.meProfile.followerCount = (NSInteger)self.followers.count;
+        }
+        [self recomputeUnreadFollowers];
         [self postStateUpdated];
         if (completion) completion();
     });
+}
+
+- (NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *)mutableSeenFollowerIdsMap {
+    NSDictionary *raw = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kSCSocialSeenFollowerIdsMapKey];
+    return raw ? [raw mutableCopy] : [NSMutableDictionary dictionary];
+}
+
+- (void)recomputeUnreadFollowers {
+    NSString *uid = self.activeLocalUserId;
+    if (uid.length == 0 || !self.cloudSessionActive) {
+        self.unreadFollowerCount = 0;
+        return;
+    }
+    NSMutableDictionary *map = [self mutableSeenFollowerIdsMap];
+    NSArray *rawSeen = [map[uid] isKindOfClass:[NSArray class]] ? map[uid] : nil;
+    if (!rawSeen) {
+        // 该账号首次初始化基线：只把本次实时收到的粉丝视为未读，避免把预置老粉丝误报成新粉丝
+        NSMutableArray<NSNumber *> *baseline = [NSMutableArray array];
+        for (SCSocialUser *u in self.followers) {
+            NSNumber *fid = @(u.userId);
+            if (![self.pendingNewFollowerIds containsObject:fid]) {
+                [baseline addObject:fid];
+            }
+        }
+        map[uid] = baseline;
+        [[NSUserDefaults standardUserDefaults] setObject:map forKey:kSCSocialSeenFollowerIdsMapKey];
+        self.unreadFollowerCount = (NSInteger)self.pendingNewFollowerIds.count;
+        return;
+    }
+    NSMutableSet<NSNumber *> *seenSet = [NSMutableSet set];
+    for (id obj in rawSeen) {
+        if ([obj respondsToSelector:@selector(longLongValue)]) {
+            [seenSet addObject:@([obj longLongValue])];
+        }
+    }
+    NSMutableSet<NSNumber *> *unreadSet = [self.pendingNewFollowerIds mutableCopy];
+    for (SCSocialUser *u in self.followers) {
+        NSNumber *fid = @(u.userId);
+        if (![seenSet containsObject:fid]) {
+            [unreadSet addObject:fid];
+        }
+    }
+    self.unreadFollowerCount = (NSInteger)unreadSet.count;
+}
+
+- (void)markFollowersSeen {
+    NSString *uid = self.activeLocalUserId;
+    if (uid.length == 0) return;
+    NSMutableDictionary *map = [self mutableSeenFollowerIdsMap];
+    NSMutableSet<NSNumber *> *seenSet = [NSMutableSet set];
+    NSArray *rawSeen = [map[uid] isKindOfClass:[NSArray class]] ? map[uid] : @[];
+    for (id obj in rawSeen) {
+        if ([obj respondsToSelector:@selector(longLongValue)]) {
+            [seenSet addObject:@([obj longLongValue])];
+        }
+    }
+    for (SCSocialUser *u in self.followers) {
+        [seenSet addObject:@(u.userId)];
+    }
+    [seenSet unionSet:self.pendingNewFollowerIds];
+    map[uid] = seenSet.allObjects;
+    [[NSUserDefaults standardUserDefaults] setObject:map forKey:kSCSocialSeenFollowerIdsMapKey];
+    [self.pendingNewFollowerIds removeAllObjects];
+    BOOL changed = (self.unreadFollowerCount != 0);
+    self.unreadFollowerCount = 0;
+    if (changed) {
+        [self postStateUpdated];
+    }
 }
 
 - (void)refreshConversationsWithCompletion:(nullable dispatch_block_t)completion {
@@ -308,14 +475,7 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
     }];
 }
 
-#pragma mark - Status & Privacy
-
-- (void)setIncognitoListening:(BOOL)incognito {
-    _incognitoListening = incognito;
-    [[NSUserDefaults standardUserDefaults] setBool:incognito forKey:kSCSocialIncognitoKey];
-    [self scheduleNowPlayingReport];
-    [self postStateUpdated];
-}
+#pragma mark - Status
 
 - (void)updateStatusEmoji:(NSString *)emoji text:(NSString *)text isBusy:(BOOL)isBusy completion:(nullable void (^)(BOOL, NSString * _Nullable))completion {
     __weak typeof(self) weakSelf = self;
@@ -404,7 +564,7 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
     }];
 }
 
-#pragma mark - Now Playing Reporting
+#pragma mark - Room Playback Sync Helper
 
 - (void)handleLocalPlayerTrackOrStateChange {
     // 若正在等待远端一起听切歌就绪，趁机补一次精准 Seek
@@ -422,25 +582,6 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
             }
         }
     }
-
-    if (!self.cloudSessionActive || self.isApplyingRemoteRoomState) return;
-    [self scheduleNowPlayingReport];
-}
-
-- (void)scheduleNowPlayingReport {
-    [self.nowPlayingDebounceTimer invalidate];
-    __weak typeof(self) weakSelf = self;
-    self.nowPlayingDebounceTimer = [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:NO block:^(__unused NSTimer *t) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || !strongSelf.cloudSessionActive) return;
-        SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
-        SCSocialTrack *tr = player.currentSong ? [SCSocialTrack fromSongModel:player.currentSong] : nil;
-        [[SCSocialAPIClient sharedClient] reportNowPlayingTrack:tr
-                                                      isPlaying:player.isPlaying
-                                                     positionMs:(int64_t)(player.currentTime * 1000.0)
-                                                      incognito:strongSelf.incognitoListening
-                                                     completion:nil];
-    }];
 }
 
 #pragma mark - Listen Together Commands
@@ -788,19 +929,90 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
 
 #pragma mark - Realtime Events
 
+- (void)handleAppWillEnterForeground {
+    if (!self.cloudSessionActive) return;
+    NSString *access = [SCSocialAPIClient sharedClient].accessToken;
+    if (![SCRealtimeClient sharedClient].isConnected && access.length > 0) {
+        [[SCRealtimeClient sharedClient] connectWithAccessToken:access];
+    }
+    [self refreshFriendsWithCompletion:nil];
+    [self refreshConversationsWithCompletion:nil];
+}
+
 - (void)handleRealtimeStateChange {
     [self postStateUpdated];
-    if ([SCRealtimeClient sharedClient].isConnected && self.activeRoom) {
-        [[SCRealtimeClient sharedClient] sendEvent:@"room.subscribe" data:@{@"roomId": @(self.activeRoom.roomId)}];
-        __weak typeof(self) weakSelf = self;
-        [[SCSocialAPIClient sharedClient] fetchRoomWithId:self.activeRoom.roomId completion:^(SCSocialRoom *room, NSError *err) {
-            if (room && !err) {
-                weakSelf.activeRoom = room;
-                [weakSelf applyRemoteRoomPlayback:room];
-                [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-            }
-        }];
+    if ([SCRealtimeClient sharedClient].isConnected && self.cloudSessionActive) {
+        [self refreshFriendsWithCompletion:nil];
+        [self refreshConversationsWithCompletion:nil];
+        if (self.activeRoom) {
+            [[SCRealtimeClient sharedClient] sendEvent:@"room.subscribe" data:@{@"roomId": @(self.activeRoom.roomId)}];
+            __weak typeof(self) weakSelf = self;
+            [[SCSocialAPIClient sharedClient] fetchRoomWithId:self.activeRoom.roomId completion:^(SCSocialRoom *room, NSError *err) {
+                BOOL stillMember = NO;
+                if (room && !err && !room.isClosed) {
+                    int64_t myUid = weakSelf.meProfile.userId;
+                    if (myUid <= 0) {
+                        stillMember = YES;
+                    } else {
+                        for (SCSocialRoomMember *m in room.members) {
+                            if (m.userId == myUid) {
+                                stillMember = YES;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (stillMember) {
+                    weakSelf.activeRoom = room;
+                    [weakSelf applyRemoteRoomPlayback:room];
+                    [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
+                } else {
+                    // 断线期间可能因离线被自动移出房间或房间已关闭
+                    [weakSelf stopDriftTimer];
+                    weakSelf.activeRoom = nil;
+                    weakSelf.activeRoomMessages = @[];
+                    [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:nil];
+                    [weakSelf postStateUpdated];
+                    [weakSelf refreshRoomsWithCompletion:nil];
+                }
+            }];
+        }
     }
+}
+
+- (void)applyPresenceForUserId:(int64_t)uid isOnline:(BOOL)isOnline lastSeenMs:(int64_t)lastSeenMs {
+    if (uid <= 0) return;
+    NSArray<NSArray<SCSocialUser *> *> *userLists = @[self.friends, self.following, self.followers];
+    for (NSArray<SCSocialUser *> *list in userLists) {
+        for (SCSocialUser *u in list) {
+            if (u.userId == uid) {
+                u.isOnline = isOnline;
+                if (lastSeenMs > 0) u.lastSeenMs = lastSeenMs;
+            }
+        }
+    }
+    for (SCSocialConversation *conv in self.conversations) {
+        if (conv.peer.userId == uid) {
+            conv.peer.isOnline = isOnline;
+            if (lastSeenMs > 0) conv.peer.lastSeenMs = lastSeenMs;
+        }
+    }
+    BOOL roomHit = NO;
+    if (self.activeRoom) {
+        for (SCSocialRoomMember *m in self.activeRoom.members) {
+            if (m.userId == uid) {
+                m.isOnline = isOnline;
+                roomHit = YES;
+            }
+        }
+    }
+    if (roomHit) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:self.activeRoom];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialPresenceDidChangeNotification
+                                                        object:self
+                                                      userInfo:@{@"userId": @(uid), @"isOnline": @(isOnline), @"lastSeenMs": @(lastSeenMs)}];
+    [self postStateUpdated];
 }
 
 - (void)handleRealtimeEvent:(NSNotification *)note {
@@ -814,8 +1026,30 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
             [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialMessageDidReceiveNotification object:msg];
             [self refreshConversationsWithCompletion:nil];
         }
-    } else if ([event isEqualToString:@"social.now_playing"] || [event isEqualToString:@"social.status"] || [event isEqualToString:@"social.follow"]) {
-        [self refreshFriendsAndActivityWithCompletion:nil];
+    } else if ([event isEqualToString:@"social.presence"]) {
+        int64_t uid = [data[@"userId"] longLongValue];
+        BOOL online = [data[@"isOnline"] boolValue];
+        int64_t lastSeenMs = [data[@"lastSeenMs"] longLongValue];
+        [self applyPresenceForUserId:uid isOnline:online lastSeenMs:lastSeenMs];
+    } else if ([event isEqualToString:@"social.follow"]) {
+        int64_t fromUid = [data[@"fromUserId"] longLongValue];
+        if (fromUid > 0 && self.activeLocalUserId.length > 0) {
+            NSNumber *num = @(fromUid);
+            NSMutableDictionary *map = [self mutableSeenFollowerIdsMap];
+            NSArray *rawSeen = [map[self.activeLocalUserId] isKindOfClass:[NSArray class]] ? map[self.activeLocalUserId] : nil;
+            if (rawSeen) {
+                NSMutableArray *updated = [rawSeen mutableCopy];
+                [updated removeObject:num];
+                map[self.activeLocalUserId] = updated;
+                [[NSUserDefaults standardUserDefaults] setObject:map forKey:kSCSocialSeenFollowerIdsMapKey];
+            }
+            [self.pendingNewFollowerIds addObject:num];
+            [self recomputeUnreadFollowers];
+            [self postStateUpdated];
+        }
+        [self refreshFriendsWithCompletion:nil];
+    } else if ([event isEqualToString:@"social.status"]) {
+        [self refreshFriendsWithCompletion:nil];
     } else if ([event isEqualToString:@"room.state"]) {
         SCSocialRoom *room = [SCSocialRoom fromDictionary:data];
         if (room && self.activeRoom.roomId == room.roomId) {
@@ -844,6 +1078,8 @@ static NSString *const kSCSocialIncognitoKey = @"com.spotifyclone.social.incogni
                 [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomChatDidReceiveNotification object:msg];
             }
         }
+    } else if ([event isEqualToString:@"room.list_updated"]) {
+        [self refreshRoomsWithCompletion:nil];
     } else if ([event isEqualToString:@"room.closed"]) {
         int64_t closedID = [data[@"roomId"] longLongValue];
         if (self.activeRoom.roomId == closedID) {

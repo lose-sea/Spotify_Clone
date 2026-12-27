@@ -12,6 +12,7 @@
 //
 
 #import <UIKit/UIKit.h>
+#import "../../Models/SCUserModel.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -19,8 +20,12 @@ NS_ASSUME_NONNULL_BEGIN
 @interface SCRecentPlayViewController : UIViewController
 @end
 
-/// 「设置和隐私」二级页面：展示账户状态、本地 API 地址、图片磁盘缓存大小清理及退出登录入口。
+/// 「设置和隐私」二级页面：支持多账号添加/一键切换、API 地址配置、图片缓存清理及退出登录入口。
 @interface SCSettingsViewController : UIViewController
+/// 点击“添加账号”行时触发，由上层协调器弹出登录/注册页
+@property (nonatomic, copy, nullable) dispatch_block_t onAddAccountTap;
+/// 点击其他已添加账号行时触发，由上层协调器切换账号并重置主界面
+@property (nonatomic, copy, nullable) void (^onSwitchAccount)(SCUserModel *account);
 /// 点击“退出登录”行时触发的回调，使用 copy 修饰以将栈 Block 安全拷贝至堆区，由外层路由容器决定如何切换回登录流。
 @property (nonatomic, copy, nullable) dispatch_block_t onLogoutTap;
 @end

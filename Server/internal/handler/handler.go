@@ -80,32 +80,6 @@ func (h *Handler) fetchUserDTO(targetID, viewerID int64, includeEmail bool) (mod
 		}
 	}
 
-	// 读取正在听（尊重隐私与隐身开关）
-	var trackJSON, visibility string
-	var isPlaying, incognito int
-	var posMs, npUpdated int64
-	if err := h.DB.QueryRow(`
-		SELECT track_json, is_playing, position_ms, visibility, incognito, updated_at
-		FROM now_playing WHERE user_id = ?`, targetID,
-	).Scan(&trackJSON, &isPlaying, &posMs, &visibility, &incognito, &npUpdated); err == nil {
-		canSee := viewerID == targetID || (incognito == 0 && (visibility == "public" || (visibility == "friends" && u.IsFriend)))
-		if canSee {
-			np := &model.NowPlaying{
-				IsPlaying:   isPlaying == 1,
-				PositionMs:  posMs,
-				Visibility:  visibility,
-				Incognito:   incognito == 1,
-				UpdatedAtMs: npUpdated,
-			}
-			if trackJSON != "" {
-				var tr model.Track
-				if json.Unmarshal([]byte(trackJSON), &tr) == nil && tr.SongID != "" {
-					np.Track = &tr
-				}
-			}
-			u.NowPlaying = np
-		}
-	}
 	return u, nil
 }
 

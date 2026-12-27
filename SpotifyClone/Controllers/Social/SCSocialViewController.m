@@ -3,8 +3,8 @@
 //  SpotifyClone
 //
 //  社交 Tab 首页：
-//  对接根目录 Server/ Go 社交后端，展示实时连接状态、心情状态、正在一起听横幅、
-//  房间预览、好友正在听动态与最近私信会话；未连接或游客态友好引导。
+//  对接根目录 Server/ Go 社交后端，展示实时连接状态、心情状态、当前一起听房间入口、
+//  我的好友与最近私信会话；未连接或游客态友好引导。
 //
 
 #import "SCSocialViewController.h"
@@ -13,7 +13,6 @@
 #import "SCListenRoomViewController.h"
 #import "../../Managers/SCUserManager.h"
 #import "../../Managers/SCSocialManager.h"
-#import "../../Managers/SCMusicPlayerManager.h"
 #import "../../Services/SCSocialAPIClient.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCURLHelper.h"
@@ -30,11 +29,13 @@
 @property (nonatomic, strong) UIView *hero;
 @property (nonatomic, strong) CAGradientLayer *gradient;
 @property (nonatomic, strong) UILabel *nicknameLabel;
+@property (nonatomic, strong) UILabel *followingCountLabel;
+@property (nonatomic, strong) UILabel *followerCountLabel;
+@property (nonatomic, strong) UILabel *friendCountLabel;
+@property (nonatomic, strong) UIView *followerRedDot;
 @property (nonatomic, strong) UIButton *msgActionBtn;
-@property (nonatomic, strong) UIView *activeRoomBanner;
-@property (nonatomic, strong) UILabel *activeRoomBannerLabel;
+@property (nonatomic, strong) UIView *msgRedDot;
 @property (nonatomic, strong) UIStackView *roomsListStack;
-@property (nonatomic, strong) UIStackView *activityListStack;
 @property (nonatomic, strong) UIStackView *dmListStack;
 @property (nonatomic, strong) UIView *offlineCard;
 @property (nonatomic, strong) UILabel *offlineTipLabel;
@@ -138,26 +139,15 @@
     self.offlineCard = [self buildOfflineCard];
     [self.sections addArrangedSubview:self.offlineCard];
 
-    // 当前房间悬浮横幅
-    self.activeRoomBanner = [self buildActiveRoomBanner];
-    [self.sections addArrangedSubview:self.activeRoomBanner];
-
-    // 一起听房间
+    // 一起听房间（仅展示当前已加入房间；退出后需前往大厅重新发现）
     [self.sections addArrangedSubview:[self sectionHeader:@"一起听房间" actionTitle:@"大厅 >" action:@selector(openRoomsLobby)]];
     self.roomsListStack = [UIStackView new];
     self.roomsListStack.axis = UILayoutConstraintAxisVertical;
     self.roomsListStack.spacing = 8.0;
     [self.sections addArrangedSubview:self.roomsListStack];
 
-    // 好友正在听
-    [self.sections addArrangedSubview:[self sectionHeader:@"好友正在听" actionTitle:@"全部好友 >" action:@selector(openFriendsList)]];
-    self.activityListStack = [UIStackView new];
-    self.activityListStack.axis = UILayoutConstraintAxisVertical;
-    self.activityListStack.spacing = 8.0;
-    [self.sections addArrangedSubview:self.activityListStack];
-
-    // 最近聊天
-    [self.sections addArrangedSubview:[self sectionHeader:@"最近聊天" actionTitle:@"全部消息 >" action:@selector(openConversations)]];
+    // 消息列表（无论是别人发给我还是我发给他人，均展示于此）
+    [self.sections addArrangedSubview:[self sectionHeader:@"消息列表" actionTitle:@"全部消息 >" action:@selector(openConversations)]];
     self.dmListStack = [UIStackView new];
     self.dmListStack.axis = UILayoutConstraintAxisVertical;
     self.dmListStack.spacing = 8.0;
@@ -197,22 +187,102 @@
     self.nicknameLabel = [self label:@"" font:[SCTheme subheadlineBoldFont] color:[SCTheme textPrimaryColor]];
     UILabel *headline = [self label:@"和同频的人一起听" font:[SCTheme pageTitleFont] color:[SCTheme textPrimaryColor]];
 
+    // 关注 / 粉丝 / 好友 数据栏（直接展示数量并支持点击进入对应列表）
+    UILabel *followingNum = nil;
+    UIView *followingItem = [self makeStatItemWithTitle:@"关注" countLabel:&followingNum showRedDot:NO redDotOut:NULL action:@selector(openFollowingList)];
+    self.followingCountLabel = followingNum;
+
+    UILabel *followerNum = nil;
+    UIView *followerDot = nil;
+    UIView *followerItem = [self makeStatItemWithTitle:@"粉丝" countLabel:&followerNum showRedDot:YES redDotOut:&followerDot action:@selector(openFollowersList)];
+    self.followerCountLabel = followerNum;
+    self.followerRedDot = followerDot;
+
+    UILabel *friendNum = nil;
+    UIView *friendItem = [self makeStatItemWithTitle:@"好友" countLabel:&friendNum showRedDot:NO redDotOut:NULL action:@selector(openFriendsList)];
+    self.friendCountLabel = friendNum;
+
+    UIStackView *statsBar = [[UIStackView alloc] initWithArrangedSubviews:@[followingItem, followerItem, friendItem]];
+    statsBar.axis = UILayoutConstraintAxisHorizontal;
+    statsBar.spacing = 8.0;
+    statsBar.distribution = UIStackViewDistributionFillEqually;
+
     UIButton *friendBtn = [self makeActionPill:@"person.badge.plus" title:@"找朋友" action:@selector(openFindFriends)];
     self.msgActionBtn = [self makeActionPill:@"bubble.left.and.bubble.right" title:@"私聊" action:@selector(openConversations)];
+    self.msgRedDot = [UIView new];
+    self.msgRedDot.backgroundColor = [SCTheme errorColor];
+    self.msgRedDot.layer.cornerRadius = 4.0;
+    self.msgRedDot.hidden = YES;
+    self.msgRedDot.userInteractionEnabled = NO;
+    [self.msgActionBtn addSubview:self.msgRedDot];
+    [self.msgRedDot mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.msgActionBtn).offset(8.0);
+        make.right.equalTo(self.msgActionBtn).offset(-12.0);
+        make.size.mas_equalTo(CGSizeMake(8.0, 8.0));
+    }];
     UIButton *roomBtn = [self makeActionPill:@"headphones" title:@"一起听" action:@selector(openRoomsLobby)];
 
     UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:@[friendBtn, self.msgActionBtn, roomBtn]];
     actions.spacing = 8.0;
     actions.distribution = UIStackViewDistributionFillEqually;
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[self.nicknameLabel, headline, actions]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[self.nicknameLabel, headline, statsBar, actions]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 6.0;
-    [stack setCustomSpacing:14.0 afterView:headline];
+    [stack setCustomSpacing:10.0 afterView:headline];
+    [stack setCustomSpacing:12.0 afterView:statsBar];
     [self.hero addSubview:stack];
     [stack mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(self.hero).inset(SCMarginHorizontal); }];
+    [statsBar mas_makeConstraints:^(MASConstraintMaker *make) { make.height.mas_equalTo(44.0); }];
     [actions mas_makeConstraints:^(MASConstraintMaker *make) { make.height.mas_equalTo(64.0); }];
     return self.hero;
+}
+
+- (UIView *)makeStatItemWithTitle:(NSString *)title
+                       countLabel:(UILabel * __autoreleasing *)countLabelOut
+                       showRedDot:(BOOL)showRedDot
+                        redDotOut:(UIView * __autoreleasing *)redDotOut
+                           action:(SEL)action {
+    UIControl *item = [UIControl new];
+    [item addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+
+    UILabel *countLbl = [self label:@"--" font:[UIFont systemFontOfSize:18.0 weight:UIFontWeightBold] color:[SCTheme textPrimaryColor]];
+    countLbl.textAlignment = NSTextAlignmentCenter;
+    countLbl.userInteractionEnabled = NO;
+
+    UILabel *titleLbl = [self label:title font:[SCTheme captionFont] color:[[SCTheme textPrimaryColor] colorWithAlphaComponent:0.78]];
+    titleLbl.textAlignment = NSTextAlignmentCenter;
+    titleLbl.userInteractionEnabled = NO;
+
+    [item addSubview:countLbl];
+    [item addSubview:titleLbl];
+    [countLbl mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(item).offset(2.0);
+        make.centerX.equalTo(item);
+    }];
+    [titleLbl mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(countLbl.mas_bottom).offset(2.0);
+        make.centerX.equalTo(item);
+        make.bottom.equalTo(item).offset(-2.0);
+    }];
+
+    if (showRedDot) {
+        UIView *dot = [UIView new];
+        dot.backgroundColor = [SCTheme errorColor];
+        dot.layer.cornerRadius = 3.5;
+        dot.hidden = YES;
+        dot.userInteractionEnabled = NO;
+        [item addSubview:dot];
+        [dot mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(countLbl.mas_right).offset(3.0);
+            make.top.equalTo(countLbl).offset(1.0);
+            make.size.mas_equalTo(CGSizeMake(7.0, 7.0));
+        }];
+        if (redDotOut) *redDotOut = dot;
+    }
+
+    if (countLabelOut) *countLabelOut = countLbl;
+    return item;
 }
 
 - (UIButton *)makeActionPill:(NSString *)icon title:(NSString *)title action:(SEL)action {
@@ -260,22 +330,6 @@
     return card;
 }
 
-- (UIView *)buildActiveRoomBanner {
-    UIControl *banner = [UIControl new];
-    banner.backgroundColor = [[SCTheme brandGreenColor] colorWithAlphaComponent:0.18];
-    banner.layer.cornerRadius = 12.0;
-    banner.layer.borderWidth = 1.0;
-    banner.layer.borderColor = [[SCTheme brandGreenColor] colorWithAlphaComponent:0.5].CGColor;
-    [banner addTarget:self action:@selector(returnToActiveRoom) forControlEvents:UIControlEventTouchUpInside];
-
-    self.activeRoomBannerLabel = [self label:@"" font:[SCTheme subheadlineBoldFont] color:[SCTheme brandGreenColor]];
-    [banner addSubview:self.activeRoomBannerLabel];
-    [self.activeRoomBannerLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.edges.equalTo(banner).insets(UIEdgeInsetsMake(12.0, 14.0, 12.0, 14.0));
-    }];
-    return banner;
-}
-
 - (void)clearStack:(UIStackView *)stack {
     for (UIView *v in stack.arrangedSubviews) {
         [stack removeArrangedSubview:v];
@@ -314,44 +368,40 @@
     cfg.attributedTitle = [[NSAttributedString alloc] initWithString:msgTitle attributes:@{NSFontAttributeName: [SCTheme subheadlineBoldFont]}];
     self.msgActionBtn.configuration = cfg;
 
-    self.activeRoomBanner.hidden = (sm.activeRoom == nil);
-    if (sm.activeRoom) {
-        self.activeRoomBannerLabel.text = [NSString stringWithFormat:@"🎧 正在房间《%@》· %ld 人同步中，点击返回 >", sm.activeRoom.name, (long)sm.activeRoom.memberCount];
+    if (connected) {
+        NSInteger followingCnt = MAX((NSInteger)sm.following.count, sm.meProfile.followingCount);
+        NSInteger followerCnt = MAX((NSInteger)sm.followers.count, sm.meProfile.followerCount);
+        NSInteger friendCnt = MAX((NSInteger)sm.friends.count, sm.meProfile.friendCount);
+        self.followingCountLabel.text = [NSString stringWithFormat:@"%ld", (long)followingCnt];
+        self.followerCountLabel.text = [NSString stringWithFormat:@"%ld", (long)followerCnt];
+        self.friendCountLabel.text = [NSString stringWithFormat:@"%ld", (long)friendCnt];
+        self.followerRedDot.hidden = (sm.unreadFollowerCount <= 0);
+        self.msgRedDot.hidden = (sm.totalUnreadCount <= 0);
+    } else {
+        self.followingCountLabel.text = @"--";
+        self.followerCountLabel.text = @"--";
+        self.friendCountLabel.text = @"--";
+        self.followerRedDot.hidden = YES;
+        self.msgRedDot.hidden = YES;
     }
 
-    // 1. 房间预览
+    // 1. 一起听房间（仅展示当前所在房间；退出后不在首页显示，只能前往大厅重新发现）
     [self clearStack:self.roomsListStack];
     if (!connected) {
-        [self.roomsListStack addArrangedSubview:[self emptyHintCard:@"连接社交后端后查看公开与好友房间"]];
-    } else if (sm.rooms.count == 0) {
-        [self.roomsListStack addArrangedSubview:[self emptyHintCard:@"暂无活跃房间，点击「一起听」创建房间吧"]];
+        [self.roomsListStack addArrangedSubview:[self emptyHintCard:@"连接社交后端后可前往大厅发现一起听房间"]];
+    } else if (sm.activeRoom) {
+        [self.roomsListStack addArrangedSubview:[self buildActiveRoomCard:sm.activeRoom]];
     } else {
-        NSInteger take = MIN((NSInteger)sm.rooms.count, 3);
-        for (NSInteger i = 0; i < take; i++) {
-            SCSocialRoom *r = sm.rooms[i];
-            [self.roomsListStack addArrangedSubview:[self buildRoomPreviewCard:r]];
-        }
+        [self.roomsListStack addArrangedSubview:[self buildGoLobbyCard]];
     }
 
-    // 2. 好友在听
-    [self clearStack:self.activityListStack];
-    if (!connected || sm.activityFeed.count == 0) {
-        [self.activityListStack addArrangedSubview:[self emptyHintCard:(connected ? @"好友们暂无最新动态，快去「找朋友」添加好友吧" : @"登录后可查看好友正在听")]];
-    } else {
-        NSInteger take = MIN((NSInteger)sm.activityFeed.count, 4);
-        for (NSInteger i = 0; i < take; i++) {
-            [self.activityListStack addArrangedSubview:[self buildActivityCard:sm.activityFeed[i]]];
-        }
-    }
-
-    // 3. 最近会话
+    // 2. 消息列表（展示全部双向会话，包含互关问候消息）
     [self clearStack:self.dmListStack];
     if (!connected || sm.conversations.count == 0) {
-        [self.dmListStack addArrangedSubview:[self emptyHintCard:(connected ? @"暂无聊天记录，点击好友卡片开始私聊吧" : @"登录后可与好友互发歌曲卡片和房间邀请")]];
+        [self.dmListStack addArrangedSubview:[self emptyHintCard:(connected ? @"暂无消息，关注好友或点击「私聊」发起对话吧" : @"登录后可查看好友消息、歌曲分享和房间邀请")]];
     } else {
-        NSInteger take = MIN((NSInteger)sm.conversations.count, 3);
-        for (NSInteger i = 0; i < take; i++) {
-            [self.dmListStack addArrangedSubview:[self buildDMPreviewCard:sm.conversations[i]]];
+        for (SCSocialConversation *conv in sm.conversations) {
+            [self.dmListStack addArrangedSubview:[self buildDMPreviewCard:conv]];
         }
     }
 }
@@ -367,72 +417,59 @@
     return v;
 }
 
-- (UIView *)buildRoomPreviewCard:(SCSocialRoom *)room {
+- (UIView *)buildActiveRoomCard:(SCSocialRoom *)room {
     UIControl *card = [UIControl new];
-    card.backgroundColor = [SCTheme surfaceElevatedColor];
+    card.backgroundColor = [[SCTheme brandGreenColor] colorWithAlphaComponent:0.16];
     card.layer.cornerRadius = 12.0;
-    card.tag = (NSInteger)room.roomId;
-    [card addTarget:self action:@selector(handleRoomCardTap:) forControlEvents:UIControlEventTouchUpInside];
+    card.layer.borderWidth = 1.0;
+    card.layer.borderColor = [[SCTheme brandGreenColor] colorWithAlphaComponent:0.5].CGColor;
+    [card addTarget:self action:@selector(returnToActiveRoom) forControlEvents:UIControlEventTouchUpInside];
 
     UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"headphones.circle.fill"]];
     icon.tintColor = [SCTheme brandGreenColor];
-    UILabel *name = [self label:[NSString stringWithFormat:@"%@  ·  %ld人", room.name, (long)room.memberCount] font:[SCTheme bodyBoldFont] color:[SCTheme textPrimaryColor]];
+    UILabel *name = [self label:[NSString stringWithFormat:@"%@  ·  %ld人", room.name, (long)room.memberCount]
+                           font:[SCTheme bodyBoldFont]
+                          color:[SCTheme brandGreenColor]];
     NSString *subText = room.currentTrack.name.length > 0
-        ? [NSString stringWithFormat:@"正在播《%@》 · 邀请码 %@", room.currentTrack.name, room.inviteCode]
-        : [NSString stringWithFormat:@"房主 %@ · 邀请码 %@", room.hostName, room.inviteCode];
+        ? [NSString stringWithFormat:@"正在播《%@》 · 点击返回", room.currentTrack.name]
+        : [NSString stringWithFormat:@"房主 %@ · 点击返回", room.hostName];
     UILabel *sub = [self label:subText font:[SCTheme captionFont] color:[SCTheme textSecondaryColor]];
-    [card addSubview:icon]; [card addSubview:name]; [card addSubview:sub];
+    UILabel *goLbl = [self label:@"返回 >" font:[SCTheme subheadlineBoldFont] color:[SCTheme brandGreenColor]];
+
+    [card addSubview:icon];
+    [card addSubview:name];
+    [card addSubview:sub];
+    [card addSubview:goLbl];
     [icon mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.top.bottom.equalTo(card).inset(12.0);
         make.size.mas_equalTo(CGSizeMake(40.0, 40.0));
     }];
+    [goLbl mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.right.equalTo(card).offset(-12.0);
+        make.centerY.equalTo(card);
+    }];
     [name mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.equalTo(icon.mas_right).offset(10.0);
-        make.right.equalTo(card).offset(-12.0);
+        make.right.lessThanOrEqualTo(goLbl.mas_left).offset(-8.0);
         make.bottom.equalTo(card.mas_centerY);
     }];
     [sub mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.right.equalTo(name);
+        make.left.equalTo(name);
+        make.right.lessThanOrEqualTo(goLbl.mas_left).offset(-8.0);
         make.top.equalTo(card.mas_centerY).offset(2.0);
     }];
     return card;
 }
 
-- (UIView *)buildActivityCard:(SCSocialUser *)user {
+- (UIView *)buildGoLobbyCard {
     UIControl *card = [UIControl new];
     card.backgroundColor = [SCTheme surfaceElevatedColor];
-    card.layer.cornerRadius = 12.0;
-    card.tag = (NSInteger)user.userId;
-    [card addTarget:self action:@selector(handleActivityCardTap:) forControlEvents:UIControlEventTouchUpInside];
-
-    UILabel *av = [self label:[user avatarInitial] font:[SCTheme bodyBoldFont] color:[SCTheme pureBlackColor]];
-    av.textAlignment = NSTextAlignmentCenter;
-    uint32_t palette[] = {0x1ED760, 0x509BF5, 0xFFA276, 0xB2A8F6, 0xFF9EBC};
-    av.backgroundColor = [SCTheme colorWithHex:palette[user.userId % 5] alpha:1.0];
-    av.layer.cornerRadius = 20.0;
-    av.clipsToBounds = YES;
-
-    NSString *title = user.status.emoji.length > 0 ? [NSString stringWithFormat:@"%@ %@", user.nickname, user.status.emoji] : user.nickname;
-    UILabel *name = [self label:title font:[SCTheme bodyBoldFont] color:[SCTheme textPrimaryColor]];
-    NSString *subText = user.nowPlaying.track.name.length > 0
-        ? [NSString stringWithFormat:@"%@%@ · %@", user.nowPlaying.isPlaying ? @"♪ " : @"", user.nowPlaying.track.name, user.nowPlaying.track.artistName]
-        : (user.status.text.length > 0 ? user.status.text : [NSString stringWithFormat:@"@%@", user.username]);
-    UILabel *sub = [self label:subText font:[SCTheme captionFont] color:(user.nowPlaying.isPlaying ? [SCTheme brandGreenColor] : [SCTheme textSecondaryColor])];
-
-    [card addSubview:av]; [card addSubview:name]; [card addSubview:sub];
-    [av mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.top.bottom.equalTo(card).inset(12.0);
-        make.size.mas_equalTo(CGSizeMake(40.0, 40.0));
-    }];
-    [name mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(av.mas_right).offset(10.0);
-        make.right.equalTo(card).offset(-12.0);
-        make.bottom.equalTo(card.mas_centerY);
-    }];
-    [sub mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.right.equalTo(name);
-        make.top.equalTo(card.mas_centerY).offset(2.0);
-    }];
+    card.layer.cornerRadius = 10.0;
+    [card addTarget:self action:@selector(openRoomsLobby) forControlEvents:UIControlEventTouchUpInside];
+    UILabel *l = [self label:@"当前未加入一起听房间，点击前往「大厅」发现或创建 >" font:[SCTheme captionFont] color:[SCTheme textSecondaryColor]];
+    l.numberOfLines = 0;
+    [card addSubview:l];
+    [l mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(card).inset(14.0); }];
     return card;
 }
 
@@ -443,33 +480,72 @@
     card.tag = (NSInteger)conv.conversationId;
     [card addTarget:self action:@selector(handleDMCardTap:) forControlEvents:UIControlEventTouchUpInside];
 
+    UILabel *av = [self label:[conv.peer avatarInitial] font:[SCTheme bodyBoldFont] color:[SCTheme pureBlackColor]];
+    av.textAlignment = NSTextAlignmentCenter;
+    uint32_t palette[] = {0x1ED760, 0x509BF5, 0xFFA276, 0xB2A8F6, 0xFF9EBC};
+    av.backgroundColor = [SCTheme colorWithHex:palette[conv.peer.userId % 5] alpha:1.0];
+    av.layer.cornerRadius = 20.0;
+    av.clipsToBounds = YES;
+
+    UIView *dot = [UIView new];
+    dot.backgroundColor = conv.peer.isOnline ? [SCTheme brandGreenColor] : [SCTheme textMutedColor];
+    dot.layer.cornerRadius = 6.0;
+    dot.layer.borderWidth = 2.0;
+    dot.layer.borderColor = [SCTheme surfaceElevatedColor].CGColor;
+
     UILabel *name = [self label:conv.peer.nickname font:[SCTheme bodyBoldFont] color:[SCTheme textPrimaryColor]];
-    NSString *preview = [conv.lastMessage.type isEqualToString:@"track_share"]
-        ? [NSString stringWithFormat:@"[歌曲分享] %@", conv.lastMessage.sharedTrack.name ?: @""]
-        : (conv.lastMessage.body ?: @"");
+    [name setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    NSString *preview = conv.lastMessage.body ?: @"";
+    if ([conv.lastMessage.type isEqualToString:@"track_share"]) {
+        preview = [NSString stringWithFormat:@"[歌曲分享] %@", conv.lastMessage.sharedTrack.name ?: @""];
+    } else if ([conv.lastMessage.type isEqualToString:@"room_invite"]) {
+        preview = [NSString stringWithFormat:@"[一起听邀请] %@", conv.lastMessage.invitedRoomName ?: @""];
+    }
     UILabel *sub = [self label:preview font:[SCTheme captionFont] color:[SCTheme textSecondaryColor]];
-    UILabel *badge = [self label:[NSString stringWithFormat:@"%ld", (long)conv.unreadCount] font:[SCTheme captionFont] color:[SCTheme pureBlackColor]];
-    badge.backgroundColor = [SCTheme brandGreenColor];
+    [sub setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+    NSString *badgeText = nil;
+    if (conv.unreadCount > 99) badgeText = @" 99+ ";
+    else if (conv.unreadCount >= 10) badgeText = [NSString stringWithFormat:@" %ld ", (long)conv.unreadCount];
+    else badgeText = [NSString stringWithFormat:@"%ld", (long)conv.unreadCount];
+
+    UILabel *badge = [self label:badgeText font:[UIFont systemFontOfSize:11.0 weight:UIFontWeightBold] color:[SCTheme textPrimaryColor]];
+    badge.backgroundColor = [SCTheme errorColor];
     badge.textAlignment = NSTextAlignmentCenter;
     badge.layer.cornerRadius = 9.0;
     badge.clipsToBounds = YES;
     badge.hidden = (conv.unreadCount <= 0);
+    // 锁定水平 Hugging / 抗压缩优先级，避免剩余空白把未读小红圆拉成长红条
+    [badge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [badge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
-    [card addSubview:name]; [card addSubview:sub]; [card addSubview:badge];
+    [card addSubview:av];
+    [card addSubview:dot];
+    [card addSubview:name];
+    [card addSubview:sub];
+    [card addSubview:badge];
+    [av mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.left.top.bottom.equalTo(card).inset(12.0);
+        make.size.mas_equalTo(CGSizeMake(40.0, 40.0));
+    }];
+    [dot mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.right.bottom.equalTo(av);
+        make.size.mas_equalTo(CGSizeMake(12.0, 12.0));
+    }];
     [badge mas_makeConstraints:^(MASConstraintMaker *make) {
         make.right.equalTo(card).offset(-12.0);
         make.centerY.equalTo(card);
-        make.size.mas_equalTo(CGSizeMake(18.0, 18.0));
+        make.width.mas_greaterThanOrEqualTo(18.0);
+        make.height.mas_equalTo(18.0);
     }];
     [name mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(card).offset(12.0);
-        make.left.equalTo(card).offset(14.0);
+        make.left.equalTo(av.mas_right).offset(10.0);
         make.right.equalTo(badge.mas_left).offset(-8.0);
+        make.bottom.equalTo(card.mas_centerY);
     }];
     [sub mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(name.mas_bottom).offset(4.0);
         make.left.right.equalTo(name);
-        make.bottom.equalTo(card).offset(-12.0);
+        make.top.equalTo(card.mas_centerY).offset(2.0);
     }];
     return card;
 }
@@ -514,6 +590,18 @@
 }
 
 - (void)openFriendsList { if ([self requireCloudSession]) [self.navigationController pushViewController:[SCFriendsViewController new] animated:YES]; }
+- (void)openFollowingList {
+    if (![self requireCloudSession]) return;
+    SCFriendsViewController *vc = [SCFriendsViewController new];
+    vc.initialSegmentIndex = 1;
+    [self.navigationController pushViewController:vc animated:YES];
+}
+- (void)openFollowersList {
+    if (![self requireCloudSession]) return;
+    SCFriendsViewController *vc = [SCFriendsViewController new];
+    vc.initialSegmentIndex = 2;
+    [self.navigationController pushViewController:vc animated:YES];
+}
 - (void)openFindFriends {
     if (![self requireCloudSession]) return;
     SCFriendsViewController *vc = [SCFriendsViewController new];
@@ -523,25 +611,6 @@
 - (void)openConversations { if ([self requireCloudSession]) [self.navigationController pushViewController:[SCConversationsViewController new] animated:YES]; }
 - (void)openRoomsLobby { if ([self requireCloudSession]) [self.navigationController pushViewController:[SCRoomsLobbyViewController new] animated:YES]; }
 - (void)returnToActiveRoom { if ([SCSocialManager sharedManager].activeRoom) [self.navigationController pushViewController:[SCListenRoomViewController new] animated:YES]; }
-
-- (void)handleRoomCardTap:(UIControl *)sender {
-    if (![self requireCloudSession]) return;
-    __weak typeof(self) weakSelf = self;
-    [[SCSocialManager sharedManager] joinRoomWithId:sender.tag inviteCode:nil completion:^(SCSocialRoom *room, NSError *err) {
-        if (err || !room) { [SCToast showMessage:err.localizedDescription ?: @"加入失败"]; return; }
-        [weakSelf.navigationController pushViewController:[SCListenRoomViewController new] animated:YES];
-    }];
-}
-
-- (void)handleActivityCardTap:(UIControl *)sender {
-    if (![self requireCloudSession]) return;
-    for (SCSocialUser *u in [SCSocialManager sharedManager].activityFeed) {
-        if (u.userId == sender.tag) {
-            [self.navigationController pushViewController:[[SCChatViewController alloc] initWithPeer:u conversationId:0] animated:YES];
-            return;
-        }
-    }
-}
 
 - (void)handleDMCardTap:(UIControl *)sender {
     if (![self requireCloudSession]) return;

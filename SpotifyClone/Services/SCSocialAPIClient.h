@@ -49,20 +49,14 @@ FOUNDATION_EXPORT NSString *const SCSocialDefaultBaseURL;
 - (void)fetchFriendsWithCompletion:(void (^)(NSArray<SCSocialUser *> * _Nullable users, NSError * _Nullable error))completion;
 - (void)fetchFollowingWithCompletion:(void (^)(NSArray<SCSocialUser *> * _Nullable users, NSError * _Nullable error))completion;
 - (void)fetchFollowersWithCompletion:(void (^)(NSArray<SCSocialUser *> * _Nullable users, NSError * _Nullable error))completion;
-- (void)fetchActivityWithCompletion:(void (^)(NSArray<SCSocialUser *> * _Nullable users, NSError * _Nullable error))completion;
 - (void)blockUserId:(int64_t)userId completion:(void (^)(BOOL success, NSError * _Nullable error))completion;
 
-#pragma mark - Status & Now Playing
+#pragma mark - Status
 - (void)updateStatusEmoji:(NSString *)emoji
                      text:(NSString *)text
                    isBusy:(BOOL)isBusy
                completion:(void (^)(SCSocialStatus * _Nullable status, NSError * _Nullable error))completion;
 - (void)clearStatusWithCompletion:(void (^)(BOOL success, NSError * _Nullable error))completion;
-- (void)reportNowPlayingTrack:(nullable SCSocialTrack *)track
-                    isPlaying:(BOOL)isPlaying
-                   positionMs:(int64_t)positionMs
-                    incognito:(BOOL)incognito
-                   completion:(nullable void (^)(NSError * _Nullable error))completion;
 
 #pragma mark - Direct Messages
 - (void)fetchConversationsWithCompletion:(void (^)(NSArray<SCSocialConversation *> * _Nullable conversations, NSInteger totalUnread, NSError * _Nullable error))completion;

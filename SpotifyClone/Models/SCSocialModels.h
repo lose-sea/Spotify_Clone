@@ -3,7 +3,7 @@
 //  SpotifyClone
 //
 //  Go 社交后端（Server/）统一数据模型：
-//  好友、心情状态、正在听动态、私信会话、富媒体消息、一起听房间与共享点歌队列。
+//  好友、心情状态、私信会话、富媒体消息、一起听房间与共享点歌队列。
 //
 
 #import <Foundation/Foundation.h>
@@ -36,17 +36,6 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable instancetype)fromDictionary:(nullable NSDictionary *)dict;
 @end
 
-@interface SCSocialNowPlaying : NSObject
-@property (nonatomic, strong, nullable) SCSocialTrack *track;
-@property (nonatomic, assign) BOOL isPlaying;
-@property (nonatomic, assign) int64_t positionMs;
-@property (nonatomic, copy) NSString *visibility;
-@property (nonatomic, assign) BOOL incognito;
-@property (nonatomic, assign) int64_t updatedAtMs;
-
-+ (nullable instancetype)fromDictionary:(nullable NSDictionary *)dict;
-@end
-
 @interface SCSocialUser : NSObject
 @property (nonatomic, assign) int64_t userId;
 @property (nonatomic, copy) NSString *username;
@@ -62,7 +51,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger followingCount;
 @property (nonatomic, assign) NSInteger friendCount;
 @property (nonatomic, strong, nullable) SCSocialStatus *status;
-@property (nonatomic, strong, nullable) SCSocialNowPlaying *nowPlaying;
 @property (nonatomic, assign) int64_t lastSeenMs;
 
 - (NSString *)avatarInitial;

@@ -183,6 +183,7 @@ func (h *Handler) CreateRoom(c *gin.Context) {
 	h.Hub.JoinRoomChannel(uid, rid)
 
 	room, _ := h.fetchRoomDTO(rid, true)
+	h.Hub.BroadcastAll("room.list_updated", map[string]interface{}{"roomId": rid})
 	c.JSON(http.StatusCreated, room)
 }
 
@@ -235,20 +236,14 @@ func (h *Handler) JoinRoom(c *gin.Context) {
 
 	room, _ := h.fetchRoomDTO(rid, true)
 	h.Hub.BroadcastRoom(rid, "room.state", room)
+	h.Hub.BroadcastAll("room.list_updated", map[string]interface{}{"roomId": rid})
 	c.JSON(http.StatusOK, room)
 }
 
-func (h *Handler) LeaveRoom(c *gin.Context) {
-	uid := auth.GetUserID(c)
-	rid, ok := parseIDParam(c, "id")
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的房间 ID"})
-		return
-	}
+func (h *Handler) removeUserFromRoom(uid, rid int64) (closed bool, newHostID int64) {
 	var hostID int64
 	if err := h.DB.QueryRow(`SELECT host_user_id FROM rooms WHERE id = ? AND is_closed = 0`, rid).Scan(&hostID); err != nil {
-		c.JSON(http.StatusOK, gin.H{"closed": true})
-		return
+		return true, 0
 	}
 	_, _ = h.DB.Exec(`DELETE FROM room_members WHERE room_id = ? AND user_id = ?`, rid, uid)
 	h.Hub.LeaveRoomChannel(uid, rid)
@@ -258,12 +253,11 @@ func (h *Handler) LeaveRoom(c *gin.Context) {
 	now := time.Now().UnixMilli()
 	if remainCount == 0 {
 		_, _ = h.DB.Exec(`UPDATE rooms SET is_closed = 1, is_playing = 0, updated_at = ? WHERE id = ?`, now, rid)
-		h.Hub.BroadcastRoom(rid, "room.closed", map[string]interface{}{"roomId": rid})
-		c.JSON(http.StatusOK, gin.H{"closed": true})
-		return
+		h.Hub.BroadcastAll("room.closed", map[string]interface{}{"roomId": rid})
+		return true, 0
 	}
 
-	newHostID := hostID
+	newHostID = hostID
 	if hostID == uid {
 		if err := h.DB.QueryRow(`SELECT user_id FROM room_members WHERE room_id = ? ORDER BY joined_at ASC LIMIT 1`, rid).Scan(&newHostID); err == nil && newHostID > 0 {
 			_, _ = h.DB.Exec(`UPDATE rooms SET host_user_id = ?, state_version = state_version + 1, updated_at = ? WHERE id = ?`, newHostID, now, rid)
@@ -271,6 +265,45 @@ func (h *Handler) LeaveRoom(c *gin.Context) {
 	}
 	room, _ := h.fetchRoomDTO(rid, true)
 	h.Hub.BroadcastRoom(rid, "room.state", room)
+	h.Hub.BroadcastAll("room.list_updated", map[string]interface{}{"roomId": rid})
+	return false, newHostID
+}
+
+// HandleUserOffline 当用户最后一个 WebSocket 连接断开时自动将其移出所有一起听房间；无人房间自动关闭。
+func (h *Handler) HandleUserOffline(uid int64) {
+	rows, err := h.DB.Query(`
+		SELECT rm.room_id FROM room_members rm
+		JOIN rooms r ON r.id = rm.room_id
+		WHERE rm.user_id = ? AND r.is_closed = 0`, uid)
+	if err != nil {
+		return
+	}
+	var rids []int64
+	for rows.Next() {
+		var rid int64
+		if rows.Scan(&rid) == nil {
+			rids = append(rids, rid)
+		}
+	}
+	_ = rows.Close()
+
+	for _, rid := range rids {
+		h.removeUserFromRoom(uid, rid)
+	}
+}
+
+func (h *Handler) LeaveRoom(c *gin.Context) {
+	uid := auth.GetUserID(c)
+	rid, ok := parseIDParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的房间 ID"})
+		return
+	}
+	closed, newHostID := h.removeUserFromRoom(uid, rid)
+	if closed {
+		c.JSON(http.StatusOK, gin.H{"closed": true})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"closed": false, "newHostId": newHostID})
 }
 
@@ -406,6 +439,7 @@ func (h *Handler) UpdateRoomSettings(c *gin.Context) {
 	}
 	room, _ := h.fetchRoomDTO(rid, true)
 	h.Hub.BroadcastRoom(rid, "room.state", room)
+	h.Hub.BroadcastAll("room.list_updated", map[string]interface{}{"roomId": rid})
 	c.JSON(http.StatusOK, room)
 }
 

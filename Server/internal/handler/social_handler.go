@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -122,13 +122,32 @@ func (h *Handler) FollowUser(c *gin.Context) {
 		return
 	}
 	now := time.Now().UnixMilli()
-	_, _ = h.DB.Exec(`INSERT OR IGNORE INTO follows (follower_id, followee_id, created_at) VALUES (?, ?, ?)`, uid, targetID, now)
+	res, _ := h.DB.Exec(`INSERT OR IGNORE INTO follows (follower_id, followee_id, created_at) VALUES (?, ?, ?)`, uid, targetID, now)
+	inserted, _ := res.RowsAffected()
 
 	var mutual int
 	isFriend := h.DB.QueryRow(`SELECT 1 FROM follows WHERE follower_id = ? AND followee_id = ?`, targetID, uid).Scan(&mutual) == nil
 	msg := "已关注"
 	if isFriend {
 		msg = "已互相关注，成为好友"
+	}
+	if inserted > 0 && isFriend {
+		if convID, convErr := h.ensureConversation(uid, targetID); convErr == nil {
+			clientMsgID := fmt.Sprintf("mutual_%d_%d_%d", uid, targetID, now)
+			if mRes, mErr := h.DB.Exec(`
+				INSERT INTO messages (conversation_id, client_msg_id, sender_id, type, body, payload_json, created_at)
+				VALUES (?, ?, ?, 'text', '我们已经互相关注', '', ?)`,
+				convID, clientMsgID, uid, now,
+			); mErr == nil {
+				if msgID, idErr := mRes.LastInsertId(); idErr == nil && msgID > 0 {
+					_, _ = h.DB.Exec(`UPDATE conversations SET last_message_id = ?, updated_at = ? WHERE id = ?`, msgID, now, convID)
+					_, _ = h.DB.Exec(`UPDATE conversation_members SET last_read_message_id = ? WHERE conversation_id = ? AND user_id = ?`, msgID, convID, uid)
+					if msgDTO, fetchErr := h.fetchMessageByID(msgID); fetchErr == nil {
+						h.Hub.SendToUsers([]int64{uid, targetID}, "dm.message", msgDTO)
+					}
+				}
+			}
+		}
 	}
 	h.Hub.SendToUser(targetID, "social.follow", map[string]interface{}{
 		"fromUserId": uid,
@@ -189,16 +208,6 @@ func (h *Handler) GetFollowing(c *gin.Context) {
 func (h *Handler) GetFollowers(c *gin.Context) {
 	uid := auth.GetUserID(c)
 	h.listUsersByQuery(c, uid, `SELECT follower_id FROM follows WHERE followee_id = ? ORDER BY created_at DESC`, uid)
-}
-
-func (h *Handler) GetActivity(c *gin.Context) {
-	uid := auth.GetUserID(c)
-	h.listUsersByQuery(c, uid, `
-		SELECT DISTINCT u.id FROM users u
-		JOIN follows f ON f.followee_id = u.id AND f.follower_id = ?
-		LEFT JOIN now_playing np ON np.user_id = u.id
-		ORDER BY COALESCE(np.updated_at, u.last_seen_at) DESC
-		LIMIT 30`, uid)
 }
 
 func (h *Handler) BlockUser(c *gin.Context) {
@@ -267,66 +276,4 @@ func (h *Handler) ClearStatus(c *gin.Context) {
 		"status": nil,
 	})
 	c.JSON(http.StatusOK, gin.H{"ok": true})
-}
-
-func (h *Handler) UpdateNowPlaying(c *gin.Context) {
-	uid := auth.GetUserID(c)
-	var req struct {
-		Track      *model.Track `json:"track"`
-		IsPlaying  bool         `json:"isPlaying"`
-		PositionMs int64        `json:"positionMs"`
-		Visibility string       `json:"visibility"`
-		Incognito  *bool        `json:"incognito"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误"})
-		return
-	}
-	vis := req.Visibility
-	if vis != "public" && vis != "friends" && vis != "private" {
-		vis = "friends"
-	}
-	incog := 0
-	if req.Incognito != nil && *req.Incognito {
-		incog = 1
-	} else if req.Incognito == nil {
-		_ = h.DB.QueryRow(`SELECT incognito FROM now_playing WHERE user_id = ?`, uid).Scan(&incog)
-	}
-	playing := 0
-	if req.IsPlaying {
-		playing = 1
-	}
-	trackJSON := ""
-	if req.Track != nil && req.Track.SongID != "" {
-		b, _ := json.Marshal(req.Track)
-		trackJSON = string(b)
-	}
-	now := time.Now().UnixMilli()
-	_, _ = h.DB.Exec(`
-		INSERT INTO now_playing (user_id, track_json, is_playing, position_ms, visibility, incognito, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(user_id) DO UPDATE SET
-			track_json = excluded.track_json,
-			is_playing = excluded.is_playing,
-			position_ms = excluded.position_ms,
-			visibility = excluded.visibility,
-			incognito = excluded.incognito,
-			updated_at = excluded.updated_at`,
-		uid, trackJSON, playing, req.PositionMs, vis, incog, now,
-	)
-
-	if incog == 0 && vis != "private" {
-		h.Hub.SendToUsers(h.friendIDsOf(uid), "social.now_playing", map[string]interface{}{
-			"userId": uid,
-			"nowPlaying": model.NowPlaying{
-				Track:       req.Track,
-				IsPlaying:   req.IsPlaying,
-				PositionMs:  req.PositionMs,
-				Visibility:  vis,
-				Incognito:   false,
-				UpdatedAtMs: now,
-			},
-		})
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "updatedAtMs": now, "incognito": incog == 1, "visibility": vis})
 }

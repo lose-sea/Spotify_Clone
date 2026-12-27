@@ -694,7 +694,9 @@
 - (void)refreshRoomUI {
     SCSocialRoom *room = [SCSocialManager sharedManager].activeRoom;
     if (!room) {
-        [self.navigationController popViewControllerAnimated:YES];
+        if (self.navigationController.topViewController == self) {
+            [self.navigationController popViewControllerAnimated:YES];
+        }
         return;
     }
     self.titleLabel.text = room.name;
@@ -706,17 +708,48 @@
         [self.membersStack removeArrangedSubview:sub];
         [sub removeFromSuperview];
     }
+    uint32_t palette[] = {0x1ED760, 0x509BF5, 0xFFA276, 0xB2A8F6, 0xFF9EBC};
     for (SCSocialRoomMember *m in room.members) {
         UIView *chip = [UIView new];
         chip.backgroundColor = [SCTheme cardColor];
-        chip.layer.cornerRadius = 18.0;
+        chip.layer.cornerRadius = 17.0;
+
+        UILabel *av = [UILabel new];
+        av.text = [m avatarInitial];
+        av.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightBold];
+        av.textColor = [SCTheme pureBlackColor];
+        av.textAlignment = NSTextAlignmentCenter;
+        av.backgroundColor = [SCTheme colorWithHex:palette[m.userId % 5] alpha:1.0];
+        av.layer.cornerRadius = 12.0;
+        av.clipsToBounds = YES;
+
+        UIView *dot = [UIView new];
+        dot.backgroundColor = m.isOnline ? [SCTheme brandGreenColor] : [SCTheme textMutedColor];
+        dot.layer.cornerRadius = 4.5;
+        dot.layer.borderWidth = 1.5;
+        dot.layer.borderColor = [SCTheme cardColor].CGColor;
+
         UILabel *lbl = [UILabel new];
-        lbl.text = [NSString stringWithFormat:@"%@ %@", m.isHost ? @"👑" : (m.isOnline ? @"🟢" : @"⚪️"), m.nickname];
+        lbl.text = m.isHost ? [NSString stringWithFormat:@"👑 %@", m.nickname] : m.nickname;
         lbl.font = [SCTheme captionFont];
         lbl.textColor = [SCTheme textPrimaryColor];
+
+        [chip addSubview:av];
+        [chip addSubview:dot];
         [chip addSubview:lbl];
+        [av mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(chip).offset(5.0);
+            make.centerY.equalTo(chip);
+            make.size.mas_equalTo(CGSizeMake(24.0, 24.0));
+        }];
+        [dot mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.right.bottom.equalTo(av);
+            make.size.mas_equalTo(CGSizeMake(9.0, 9.0));
+        }];
         [lbl mas_makeConstraints:^(MASConstraintMaker *make) {
-            make.edges.equalTo(chip).insets(UIEdgeInsetsMake(0, 10.0, 0, 10.0));
+            make.left.equalTo(av.mas_right).offset(6.0);
+            make.right.equalTo(chip).offset(-10.0);
+            make.centerY.equalTo(chip);
         }];
         [chip mas_makeConstraints:^(MASConstraintMaker *make) { make.height.mas_equalTo(34.0); }];
         [self.membersStack addArrangedSubview:chip];
@@ -840,7 +873,9 @@
 - (void)leaveTapped {
     __weak typeof(self) weakSelf = self;
     [[SCSocialManager sharedManager] leaveActiveRoomWithCompletion:^{
-        [weakSelf.navigationController popViewControllerAnimated:YES];
+        if (weakSelf.navigationController.topViewController == weakSelf) {
+            [weakSelf.navigationController popViewControllerAnimated:YES];
+        }
     }];
 }
 

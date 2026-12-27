@@ -94,10 +94,6 @@ func Seed(database *sql.DB) error {
 	yqJSON, _ := json.Marshal(yequ)
 	dxJSON, _ := json.Marshal(daoxiang)
 
-	// 预置好友「正在听」状态
-	_, _ = database.Exec(`INSERT OR REPLACE INTO now_playing (user_id, track_json, is_playing, position_ms, visibility, incognito, updated_at) VALUES (?, ?, 1, 42000, 'friends', 0, ?)`, aliceID, string(qtJSON), now)
-	_, _ = database.Exec(`INSERT OR REPLACE INTO now_playing (user_id, track_json, is_playing, position_ms, visibility, incognito, updated_at) VALUES (?, ?, 1, 68000, 'friends', 0, ?)`, bobID, string(yqJSON), now)
-
 	// 预置 Alice 与演示账号的私信会话（含文字 + 歌曲分享卡）
 	minID, maxID := demoID, aliceID
 	if minID > maxID {

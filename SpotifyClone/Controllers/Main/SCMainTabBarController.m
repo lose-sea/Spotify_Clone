@@ -17,12 +17,16 @@
 #import "../Player/SCFullPlayerViewController.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Views/Player/SCMiniPlayerView.h"
+#import "../../Managers/SCSocialManager.h"
+#import "../../Managers/SCUserManager.h"
 #import <Masonry/Masonry.h>
 
 @interface SCMainTabBarController () <UITabBarControllerDelegate>
 
 /// 全局常驻底部悬浮迷你播放器（位于 TabBar 正上方 6pt，不随子 Tab 切换销毁）
 @property (nonatomic, strong) SCMiniPlayerView *miniPlayerView;
+/// 底部「社交」TabItem（用于动态切换带红点图标）
+@property (nonatomic, strong) UITabBarItem *socialTabBarItem;
 
 @end
 
@@ -35,6 +39,14 @@
     [self setupChildTabs];
     [self setupMiniPlayer];
     [self updateMiniPlayerVisibility];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(updateSocialTabRedDot) name:SCSocialStateDidUpdateNotification object:nil];
+    [nc addObserver:self selector:@selector(updateSocialTabRedDot) name:SCUserDidChangeNotification object:nil];
+    [self updateSocialTabRedDot];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 /// 配置深色不透明 TabBar 外观（iOS 15+ 需同时设置 standardAppearance 与 scrollEdgeAppearance）
@@ -76,12 +88,50 @@
     SCSocialViewController *socialVC = [SCSocialViewController new];
     socialVC.onAvatarTap = openDrawer;
 
+    UINavigationController *socialNav = [self wrapNav:socialVC title:@"社交" icon:@"person.2" selectedIcon:@"person.2.fill"];
+    self.socialTabBarItem = socialNav.tabBarItem;
+
     self.viewControllers = @[
         [self wrapNav:homeVC title:@"主页" icon:@"house" selectedIcon:@"house.fill"],
         [self wrapNav:searchVC title:@"搜索" icon:@"magnifyingglass" selectedIcon:@"magnifyingglass"],
         [self wrapNav:libraryVC title:@"音乐库" icon:@"books.vertical" selectedIcon:@"books.vertical.fill"],
-        [self wrapNav:socialVC title:@"社交" icon:@"person.2" selectedIcon:@"person.2.fill"]
+        socialNav
     ];
+}
+
+- (void)updateSocialTabRedDot {
+    if (!self.socialTabBarItem) return;
+    BOOL showDot = [SCSocialManager sharedManager].hasSocialRedDot;
+    if (!showDot) {
+        self.socialTabBarItem.image = [UIImage systemImageNamed:@"person.2"];
+        self.socialTabBarItem.selectedImage = [UIImage systemImageNamed:@"person.2.fill"];
+        return;
+    }
+    self.socialTabBarItem.image = [self tabIconWithDot:@"person.2" tintColor:[SCTheme textSecondaryColor]];
+    self.socialTabBarItem.selectedImage = [self tabIconWithDot:@"person.2.fill" tintColor:[SCTheme textPrimaryColor]];
+}
+
+- (UIImage *)tabIconWithDot:(NSString *)symbolName tintColor:(UIColor *)tintColor {
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightRegular];
+    UIImage *base = [[UIImage systemImageNamed:symbolName withConfiguration:cfg] imageWithTintColor:tintColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+    CGSize iconSize = base.size;
+    CGSize canvasSize = CGSizeMake(MAX(iconSize.width + 8.0, 30.0), MAX(iconSize.height + 4.0, 26.0));
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:canvasSize];
+    UIImage *rendered = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull ctx) {
+        CGRect iconRect = CGRectMake((canvasSize.width - iconSize.width) * 0.5,
+                                     (canvasSize.height - iconSize.height) * 0.5,
+                                     iconSize.width,
+                                     iconSize.height);
+        [base drawInRect:iconRect];
+        CGFloat dotSize = 8.0;
+        CGRect dotRect = CGRectMake(CGRectGetMaxX(iconRect) - 2.0,
+                                    MAX(0.0, CGRectGetMinY(iconRect) - 2.0),
+                                    dotSize,
+                                    dotSize);
+        [[SCTheme errorColor] setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:dotRect] fill];
+    }];
+    return [rendered imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
 /// 包装子控制器为 SCNavigationController，并隐藏系统原生导航栏以使用各页面自定义 Spotify 顶栏（同时保留侧滑返回）

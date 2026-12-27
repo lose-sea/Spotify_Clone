@@ -128,9 +128,142 @@
 
 #pragma mark - SCSettingsViewController
 
+/// 设置页「账号与切换」专用单元格（支持已添加账号行与「+ 添加账号」入口行，Masonry 约束仅创建一次）。
+@interface SCSettingsAccountCell : UITableViewCell
+@property (nonatomic, strong) UILabel *avatarLabel;
+@property (nonatomic, strong) UIImageView *avatarImageView;
+@property (nonatomic, strong) UIView *plusCircle;
+@property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong) UILabel *subLabel;
+@property (nonatomic, strong) UIImageView *trailingIcon;
+
+- (void)configureWithAccount:(SCUserModel *)account isCurrent:(BOOL)isCurrent;
+- (void)configureAsAddAccount;
+@end
+
+@implementation SCSettingsAccountCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+
+        _avatarLabel = [[UILabel alloc] init];
+        _avatarLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightBold];
+        _avatarLabel.textColor = [SCTheme textPrimaryColor];
+        _avatarLabel.textAlignment = NSTextAlignmentCenter;
+        _avatarLabel.layer.cornerRadius = 19.0;
+        _avatarLabel.clipsToBounds = YES;
+
+        _avatarImageView = [[UIImageView alloc] init];
+        _avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
+        _avatarImageView.layer.cornerRadius = 19.0;
+        _avatarImageView.clipsToBounds = YES;
+        _avatarImageView.hidden = YES;
+
+        _plusCircle = [[UIView alloc] init];
+        _plusCircle.backgroundColor = [SCTheme cardColor];
+        _plusCircle.layer.cornerRadius = 19.0;
+        _plusCircle.hidden = YES;
+        UIImageView *plusIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]];
+        plusIcon.tintColor = [SCTheme textPrimaryColor];
+        [_plusCircle addSubview:plusIcon];
+
+        _nameLabel = [[UILabel alloc] init];
+        _nameLabel.font = [SCTheme bodyBoldFont];
+        _nameLabel.textColor = [SCTheme textPrimaryColor];
+
+        _subLabel = [[UILabel alloc] init];
+        _subLabel.font = [SCTheme captionFont];
+        _subLabel.textColor = [SCTheme textSecondaryColor];
+
+        _trailingIcon = [[UIImageView alloc] init];
+        _trailingIcon.contentMode = UIViewContentModeScaleAspectFit;
+
+        [self.contentView addSubview:_avatarLabel];
+        [self.contentView addSubview:_avatarImageView];
+        [self.contentView addSubview:_plusCircle];
+        [self.contentView addSubview:_nameLabel];
+        [self.contentView addSubview:_subLabel];
+        [self.contentView addSubview:_trailingIcon];
+
+        [_avatarLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(self.contentView).offset(SCMarginHorizontal);
+            make.centerY.equalTo(self.contentView);
+            make.size.mas_equalTo(CGSizeMake(38.0, 38.0));
+        }];
+        [_avatarImageView mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(_avatarLabel); }];
+        [_plusCircle mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(_avatarLabel); }];
+        [plusIcon mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.center.equalTo(_plusCircle);
+            make.size.mas_equalTo(CGSizeMake(16.0, 16.0));
+        }];
+        [_trailingIcon mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.right.equalTo(self.contentView).offset(-SCMarginHorizontal);
+            make.centerY.equalTo(self.contentView);
+            make.size.mas_equalTo(CGSizeMake(18.0, 18.0));
+        }];
+        [_nameLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.equalTo(_avatarLabel.mas_right).offset(12.0);
+            make.right.equalTo(_trailingIcon.mas_left).offset(-10.0);
+            make.bottom.equalTo(self.contentView.mas_centerY).offset(-1.0);
+        }];
+        [_subLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+            make.left.right.equalTo(_nameLabel);
+            make.top.equalTo(self.contentView.mas_centerY).offset(2.0);
+        }];
+    }
+    return self;
+}
+
+- (void)configureWithAccount:(SCUserModel *)account isCurrent:(BOOL)isCurrent {
+    _plusCircle.hidden = YES;
+    UIImage *avatarImg = [[SCUserManager sharedManager] avatarImageForUserId:account.userId];
+    if (avatarImg) {
+        _avatarImageView.image = avatarImg;
+        _avatarImageView.hidden = NO;
+        _avatarLabel.hidden = YES;
+    } else {
+        _avatarImageView.image = nil;
+        _avatarImageView.hidden = YES;
+        _avatarLabel.hidden = NO;
+        _avatarLabel.text = [account avatarInitial];
+        _avatarLabel.backgroundColor = account.isGuest ? [SCTheme colorWithHex:0xB46B48 alpha:1.0] : [SCTheme colorWithHex:0x509BF5 alpha:1.0];
+    }
+
+    _nameLabel.text = account.nickname.length > 0 ? account.nickname : (account.isGuest ? @"游客 (Guest)" : account.userId);
+    if (isCurrent) {
+        _subLabel.text = account.isGuest ? @"当前使用中 · 游客模式（数据保留）" : @"当前使用中";
+        _subLabel.textColor = [SCTheme brandGreenColor];
+        _trailingIcon.image = [UIImage systemImageNamed:@"checkmark.circle.fill"];
+        _trailingIcon.tintColor = [SCTheme brandGreenColor];
+    } else {
+        _subLabel.text = account.isGuest ? @"游客身份 · 点击切换" : @"点击切换账号";
+        _subLabel.textColor = [SCTheme textSecondaryColor];
+        _trailingIcon.image = [UIImage systemImageNamed:@"arrow.left.arrow.right"];
+        _trailingIcon.tintColor = [SCTheme textSecondaryColor];
+    }
+}
+
+- (void)configureAsAddAccount {
+    _avatarLabel.hidden = YES;
+    _avatarImageView.hidden = YES;
+    _plusCircle.hidden = NO;
+    _nameLabel.text = @"添加账号";
+    _subLabel.text = @"登录或注册新账号，支持一键切换";
+    _subLabel.textColor = [SCTheme textSecondaryColor];
+    _trailingIcon.image = [UIImage systemImageNamed:@"chevron.right"];
+    _trailingIcon.tintColor = [SCTheme textMutedColor];
+}
+
+@end
+
 @interface SCSettingsViewController () <UITableViewDataSource, UITableViewDelegate>
-/// 设置项静态列表。
+/// 设置项分组列表。
 @property (nonatomic, strong) UITableView *tableView;
+/// 本地已保存可切换的账号列表（含当前账号）。
+@property (nonatomic, copy) NSArray<SCUserModel *> *savedAccounts;
 /// 结构化设置项数组，每项为包含 title / detail / id 的字典。
 @property (nonatomic, copy) NSArray<NSDictionary *> *rows;
 @end
@@ -140,6 +273,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [SCTheme backgroundColor];
+    self.savedAccounts = @[];
 
     UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     [backBtn setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
@@ -151,12 +285,13 @@
     titleLabel.font = [SCTheme pageTitleFont];
     titleLabel.textColor = [SCTheme textPrimaryColor];
 
-    _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
     _tableView.backgroundColor = [UIColor clearColor];
     _tableView.separatorColor = [SCTheme separatorColor];
-    _tableView.rowHeight = 60.0;
     _tableView.dataSource = self;
     _tableView.delegate = self;
+    _tableView.contentInset = UIEdgeInsetsMake(0, 0, SCMiniPlayerHeight + 24.0, 0);
+    [_tableView registerClass:[SCSettingsAccountCell class] forCellReuseIdentifier:@"AccountCell"];
 
     [self.view addSubview:backBtn];
     [self.view addSubview:titleLabel];
@@ -172,36 +307,78 @@
         make.left.equalTo(backBtn.mas_right).offset(6.0);
     }];
     [_tableView mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(backBtn.mas_bottom).offset(12.0);
+        make.top.equalTo(backBtn.mas_bottom).offset(8.0);
         make.left.right.bottom.equalTo(self.view);
     }];
 
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadRows) name:SCUserDidChangeNotification object:nil];
     [self reloadRows];
 }
 
-/// 汇总当前用户状态、本地 API 地址及 SDWebImage 磁盘缓存占用，重新构建设置数据源并刷新列表。
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+/// 汇总已添加账号列表、API 地址及 SDWebImage 磁盘缓存占用，刷新列表。
 - (void)reloadRows {
-    SCUserModel *u = [SCUserManager sharedManager].currentUser;
     NSUInteger imgSize = [[SDImageCache sharedImageCache] totalDiskSize];
     NSString *cacheStr = [NSString stringWithFormat:@"%.1f MB（点击清理）", imgSize / (1024.0 * 1024.0)];
     self.rows = @[
-        @{@"title": @"当前账号", @"detail": u.isGuest ? @"游客模式（本地数据退出后保留）" : (u.email ?: @"未登录"), @"id": @"account"},
         @{@"title": @"本地网易云 API 地址", @"detail": [SCAPIConstants baseURLString], @"id": @"api"},
         @{@"title": @"Go 社交后端地址（点击修改）", @"detail": [SCSocialAPIClient baseURLString], @"id": @"social_api"},
         @{@"title": @"主题外观", @"detail": @"Spotify 原生深色主题（#121212）", @"id": @"theme"},
         @{@"title": @"清理图片缓存", @"detail": cacheStr, @"id": @"cache"},
         @{@"title": @"关于 SpotifyClone", @"detail": @"v1.0 · Objective-C + Masonry + WCDB + AVPlayer", @"id": @"about"},
-        @{@"title": @"退出登录", @"detail": @"切换其他账号或游客登录", @"id": @"logout"}
+        @{@"title": @"退出登录", @"detail": @"退出当前账号（保留其他已添加账号）", @"id": @"logout"}
     ];
     [self.tableView reloadData];
+
+    __weak typeof(self) weakSelf = self;
+    [[SCUserManager sharedManager] fetchSavedAccountsWithCompletion:^(NSArray<SCUserModel *> *accounts) {
+        weakSelf.savedAccounts = accounts ?: @[];
+        [weakSelf.tableView reloadData];
+    }];
 }
 
 /// 返回上一级页面。
 - (void)handleBack { [self.navigationController popViewControllerAnimated:YES]; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.rows.count; }
 
-/// 渲染设置行：退出登录行使用醒目错误红色提示危险操作，其余行保持主文本色。
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (section == 0) ? (NSInteger)(self.savedAccounts.count + 1) : (NSInteger)self.rows.count;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return (indexPath.section == 0) ? 62.0 : 60.0;
+}
+
+- (nullable NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return (section == 0) ? @"账号与切换" : @"应用与隐私";
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
+    if ([view isKindOfClass:[UITableViewHeaderFooterView class]]) {
+        UITableViewHeaderFooterView *hf = (UITableViewHeaderFooterView *)view;
+        hf.textLabel.font = [SCTheme subheadlineBoldFont];
+        hf.textLabel.textColor = [SCTheme textSecondaryColor];
+    }
+}
+
+/// 渲染账号切换行与常规设置行。
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0) {
+        SCSettingsAccountCell *cell = [tableView dequeueReusableCellWithIdentifier:@"AccountCell" forIndexPath:indexPath];
+        if (indexPath.row < (NSInteger)self.savedAccounts.count) {
+            SCUserModel *acc = self.savedAccounts[indexPath.row];
+            BOOL isCurrent = [acc.userId isEqualToString:[SCUserManager sharedManager].currentUser.userId];
+            [cell configureWithAccount:acc isCurrent:isCurrent];
+        } else {
+            [cell configureAsAddAccount];
+        }
+        return cell;
+    }
+
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SetCell"];
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"SetCell"];
@@ -218,11 +395,25 @@
     return cell;
 }
 
-/// 响应设置项点击：支持异步清理磁盘图片缓存并刷新占用体积，以及通过 onLogoutTap 回调将退出登录交由外层根路由处理。
+/// 响应账号切换/添加账号以及缓存清理、社交后端地址修改、退出登录。
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0) {
+        if (indexPath.row < (NSInteger)self.savedAccounts.count) {
+            SCUserModel *acc = self.savedAccounts[indexPath.row];
+            if ([acc.userId isEqualToString:[SCUserManager sharedManager].currentUser.userId]) {
+                return;
+            }
+            if (self.onSwitchAccount) {
+                self.onSwitchAccount(acc);
+            }
+        } else if (self.onAddAccountTap) {
+            self.onAddAccountTap();
+        }
+        return;
+    }
+
     NSString *rowId = self.rows[indexPath.row][@"id"];
     if ([rowId isEqualToString:@"cache"]) {
-        // clearDiskOnCompletion: 内部在异步 IO 队列删除磁盘缓存文件，完成后自动回到主线程执行回调。
         __weak typeof(self) weakSelf = self;
         [[SDImageCache sharedImageCache] clearDiskOnCompletion:^{
             [SCToast showMessage:@"已清理封面图片缓存"];

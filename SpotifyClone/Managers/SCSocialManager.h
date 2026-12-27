@@ -2,7 +2,7 @@
 //  SCSocialManager.h
 //  SpotifyClone
 //
-//  全局社交状态中枢 + 正在播放自动上报 + 一起听实时同步引擎：
+//  全局社交状态中枢 + 一起听实时同步引擎：
 //  统一协调 SCSocialAPIClient、SCRealtimeClient、SCMusicPlayerManager。
 //
 
@@ -13,6 +13,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSNotificationName const SCSocialStateDidUpdateNotification;
+FOUNDATION_EXPORT NSNotificationName const SCSocialPresenceDidChangeNotification;
 FOUNDATION_EXPORT NSNotificationName const SCSocialMessageDidReceiveNotification;
 FOUNDATION_EXPORT NSNotificationName const SCSocialRoomDidUpdateNotification;
 FOUNDATION_EXPORT NSNotificationName const SCSocialRoomChatDidReceiveNotification;
@@ -28,11 +29,11 @@ FOUNDATION_EXPORT NSNotificationName const SCSocialRoomChatDidReceiveNotificatio
 @property (nonatomic, copy, readonly) NSArray<SCSocialUser *> *friends;
 @property (nonatomic, copy, readonly) NSArray<SCSocialUser *> *following;
 @property (nonatomic, copy, readonly) NSArray<SCSocialUser *> *followers;
-@property (nonatomic, copy, readonly) NSArray<SCSocialUser *> *activityFeed;
 @property (nonatomic, copy, readonly) NSArray<SCSocialConversation *> *conversations;
 @property (nonatomic, copy, readonly) NSArray<SCSocialRoom *> *rooms;
 @property (nonatomic, assign, readonly) NSInteger totalUnreadCount;
-@property (nonatomic, assign, readonly) BOOL incognitoListening;
+@property (nonatomic, assign, readonly) NSInteger unreadFollowerCount;
+@property (nonatomic, assign, readonly) BOOL hasSocialRedDot;
 
 #pragma mark - Active Listen Together Room
 @property (nonatomic, strong, readonly, nullable) SCSocialRoom *activeRoom;
@@ -43,17 +44,18 @@ FOUNDATION_EXPORT NSNotificationName const SCSocialRoomChatDidReceiveNotificatio
 #pragma mark - Session Lifecycle
 - (void)adoptAuthResponse:(NSDictionary *)authJSON;
 - (void)restoreSessionForUser:(nullable SCUserModel *)user;
+- (void)switchSessionForUser:(nullable SCUserModel *)user;
 - (void)reconnectCloudSessionWithCompletion:(nullable void (^)(BOOL ok))completion;
 - (void)logoutCloudSession;
 
 #pragma mark - Data Refresh
 - (void)refreshAllDataWithCompletion:(nullable dispatch_block_t)completion;
-- (void)refreshFriendsAndActivityWithCompletion:(nullable dispatch_block_t)completion;
+- (void)refreshFriendsWithCompletion:(nullable dispatch_block_t)completion;
 - (void)refreshConversationsWithCompletion:(nullable dispatch_block_t)completion;
 - (void)refreshRoomsWithCompletion:(nullable dispatch_block_t)completion;
+- (void)markFollowersSeen;
 
-#pragma mark - Status & Privacy
-- (void)setIncognitoListening:(BOOL)incognito;
+#pragma mark - Status
 - (void)updateStatusEmoji:(NSString *)emoji text:(NSString *)text isBusy:(BOOL)isBusy completion:(nullable void (^)(BOOL ok, NSString * _Nullable errorMessage))completion;
 - (void)clearStatusWithCompletion:(nullable void (^)(BOOL ok))completion;
 

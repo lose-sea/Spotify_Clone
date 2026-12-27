@@ -107,23 +107,6 @@ static NSArray *SCArray(id val) {
 
 @end
 
-@implementation SCSocialNowPlaying
-
-+ (nullable instancetype)fromDictionary:(nullable NSDictionary *)dict {
-    dict = SCDict(dict);
-    if (!dict) return nil;
-    SCSocialNowPlaying *np = [[SCSocialNowPlaying alloc] init];
-    np.track = [SCSocialTrack fromDictionary:dict[@"track"]];
-    np.isPlaying = SCBool(dict[@"isPlaying"]);
-    np.positionMs = SCInt64(dict[@"positionMs"]);
-    np.visibility = SCString(dict[@"visibility"]);
-    np.incognito = SCBool(dict[@"incognito"]);
-    np.updatedAtMs = SCInt64(dict[@"updatedAtMs"]);
-    return np;
-}
-
-@end
-
 @implementation SCSocialUser
 
 - (NSString *)avatarInitial {
@@ -153,7 +136,6 @@ static NSArray *SCArray(id val) {
     u.followingCount = (NSInteger)SCInt64(dict[@"followingCount"]);
     u.friendCount = (NSInteger)SCInt64(dict[@"friendCount"]);
     u.status = [SCSocialStatus fromDictionary:dict[@"status"]];
-    u.nowPlaying = [SCSocialNowPlaying fromDictionary:dict[@"nowPlaying"]];
     u.lastSeenMs = SCInt64(dict[@"lastSeenMs"]);
     return u;
 }

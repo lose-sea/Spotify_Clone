@@ -6,7 +6,6 @@
 #import "SCFriendsViewController.h"
 #import "SCChatViewController.h"
 #import "../../Managers/SCSocialManager.h"
-#import "../../Managers/SCMusicPlayerManager.h"
 #import "../../Services/SCSocialAPIClient.h"
 #import "../../Utils/SCTheme.h"
 #import "../../Utils/SCToast.h"
@@ -14,8 +13,6 @@
 
 @interface SCFriendRowCell : UITableViewCell
 @property (nonatomic, copy, nullable) dispatch_block_t onFollowTap;
-@property (nonatomic, copy, nullable) dispatch_block_t onChatTap;
-@property (nonatomic, copy, nullable) dispatch_block_t onPlayTap;
 - (void)configureWithUser:(SCSocialUser *)user;
 @end
 
@@ -25,9 +22,11 @@
     UIView *_onlineDot;
     UILabel *_nameLabel;
     UILabel *_subLabel;
-    UIButton *_playBtn;
-    UIButton *_chatBtn;
     UIButton *_followBtn;
+    MASConstraint *_nameRightToFollow;
+    MASConstraint *_nameRightToEdge;
+    MASConstraint *_subRightToFollow;
+    MASConstraint *_subRightToEdge;
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
@@ -65,18 +64,6 @@
         _subLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [self.contentView addSubview:_subLabel];
 
-        _playBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-        [_playBtn setImage:[UIImage systemImageNamed:@"play.circle.fill"] forState:UIControlStateNormal];
-        _playBtn.tintColor = [SCTheme brandGreenColor];
-        [_playBtn addTarget:self action:@selector(handlePlay) forControlEvents:UIControlEventTouchUpInside];
-        [self.contentView addSubview:_playBtn];
-
-        _chatBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-        [_chatBtn setImage:[UIImage systemImageNamed:@"bubble.left.fill"] forState:UIControlStateNormal];
-        _chatBtn.tintColor = [SCTheme textSecondaryColor];
-        [_chatBtn addTarget:self action:@selector(handleChat) forControlEvents:UIControlEventTouchUpInside];
-        [self.contentView addSubview:_chatBtn];
-
         _followBtn = [UIButton buttonWithType:UIButtonTypeSystem];
         _followBtn.titleLabel.font = [SCTheme captionFont];
         _followBtn.layer.cornerRadius = 14.0;
@@ -99,26 +86,20 @@
             make.centerY.equalTo(self.contentView);
             make.height.mas_equalTo(28.0);
         }];
-        [_chatBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-            make.right.equalTo(_followBtn.mas_left).offset(-4.0);
-            make.centerY.equalTo(self.contentView);
-            make.size.mas_equalTo(CGSizeMake(34.0, 34.0));
-        }];
-        [_playBtn mas_makeConstraints:^(MASConstraintMaker *make) {
-            make.right.equalTo(_chatBtn.mas_left).offset(-2.0);
-            make.centerY.equalTo(self.contentView);
-            make.size.mas_equalTo(CGSizeMake(32.0, 32.0));
-        }];
         [_nameLabel mas_makeConstraints:^(MASConstraintMaker *make) {
             make.left.equalTo(_avatarView.mas_right).offset(12.0);
-            make.right.lessThanOrEqualTo(_playBtn.mas_left).offset(-6.0);
+            _nameRightToFollow = make.right.lessThanOrEqualTo(_followBtn.mas_left).offset(-8.0);
+            _nameRightToEdge = make.right.lessThanOrEqualTo(self.contentView).offset(-SCMarginHorizontal);
             make.bottom.equalTo(self.contentView.mas_centerY).offset(-1.0);
         }];
         [_subLabel mas_makeConstraints:^(MASConstraintMaker *make) {
             make.left.equalTo(_nameLabel);
-            make.right.equalTo(_playBtn.mas_left).offset(-6.0);
+            _subRightToFollow = make.right.equalTo(_followBtn.mas_left).offset(-8.0);
+            _subRightToEdge = make.right.equalTo(self.contentView).offset(-SCMarginHorizontal);
             make.top.equalTo(self.contentView.mas_centerY).offset(2.0);
         }];
+        [_nameRightToEdge deactivate];
+        [_subRightToEdge deactivate];
     }
     return self;
 }
@@ -127,7 +108,8 @@
     _avatarLabel.text = [user avatarInitial];
     uint32_t palette[] = {0x1ED760, 0x509BF5, 0xFFA276, 0xB2A8F6, 0xFF9EBC};
     _avatarView.backgroundColor = [SCTheme colorWithHex:palette[user.userId % 5] alpha:1.0];
-    _onlineDot.hidden = !user.isOnline;
+    _onlineDot.hidden = NO;
+    _onlineDot.backgroundColor = user.isOnline ? [SCTheme brandGreenColor] : [SCTheme textMutedColor];
 
     NSString *title = user.nickname.length > 0 ? user.nickname : user.username;
     if (user.status.emoji.length > 0) {
@@ -135,39 +117,39 @@
     }
     _nameLabel.text = title;
 
-    if (user.nowPlaying.track.name.length > 0) {
-        NSString *prefix = user.nowPlaying.isPlaying ? @"♪ 正在听 " : @"上次听过 ";
-        _subLabel.text = [NSString stringWithFormat:@"%@%@ · %@", prefix, user.nowPlaying.track.name, user.nowPlaying.track.artistName];
-        _subLabel.textColor = user.nowPlaying.isPlaying ? [SCTheme brandGreenColor] : [SCTheme textSecondaryColor];
-        _playBtn.hidden = NO;
-    } else if (user.status.text.length > 0) {
+    if (user.status.text.length > 0) {
         _subLabel.text = user.status.text;
-        _subLabel.textColor = [SCTheme textSecondaryColor];
-        _playBtn.hidden = YES;
     } else {
         _subLabel.text = [NSString stringWithFormat:@"@%@", user.username];
-        _subLabel.textColor = [SCTheme textSecondaryColor];
-        _playBtn.hidden = YES;
     }
+    _subLabel.textColor = [SCTheme textSecondaryColor];
 
     if (user.isFriend) {
-        [_followBtn setTitle:@"好友" forState:UIControlStateNormal];
-        _followBtn.backgroundColor = [[SCTheme brandGreenColor] colorWithAlphaComponent:0.18];
-        [_followBtn setTitleColor:[SCTheme brandGreenColor] forState:UIControlStateNormal];
-    } else if (user.isFollowing) {
-        [_followBtn setTitle:@"已关注" forState:UIControlStateNormal];
-        _followBtn.backgroundColor = [SCTheme cardColor];
-        [_followBtn setTitleColor:[SCTheme textSecondaryColor] forState:UIControlStateNormal];
+        // 已互关成为好友时不再显示多余的「好友」标识按钮
+        _followBtn.hidden = YES;
+        [_nameRightToFollow deactivate];
+        [_subRightToFollow deactivate];
+        [_nameRightToEdge activate];
+        [_subRightToEdge activate];
     } else {
-        [_followBtn setTitle:(user.isFollowedBy ? @"回关" : @"+ 关注") forState:UIControlStateNormal];
-        _followBtn.backgroundColor = [SCTheme brandGreenColor];
-        [_followBtn setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
+        _followBtn.hidden = NO;
+        [_nameRightToEdge deactivate];
+        [_subRightToEdge deactivate];
+        [_nameRightToFollow activate];
+        [_subRightToFollow activate];
+        if (user.isFollowing) {
+            [_followBtn setTitle:@"已关注" forState:UIControlStateNormal];
+            _followBtn.backgroundColor = [SCTheme cardColor];
+            [_followBtn setTitleColor:[SCTheme textSecondaryColor] forState:UIControlStateNormal];
+        } else {
+            [_followBtn setTitle:(user.isFollowedBy ? @"回关" : @"+ 关注") forState:UIControlStateNormal];
+            _followBtn.backgroundColor = [SCTheme brandGreenColor];
+            [_followBtn setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
+        }
     }
 }
 
 - (void)handleFollow { if (self.onFollowTap) self.onFollowTap(); }
-- (void)handleChat { if (self.onChatTap) self.onChatTap(); }
-- (void)handlePlay { if (self.onPlayTap) self.onPlayTap(); }
 
 @end
 
@@ -191,10 +173,23 @@
     self.segmented.selectedSegmentIndex = MIN(MAX(self.initialSegmentIndex, 0), 3);
     [self updateSearchVisibility];
 
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadList) name:SCSocialStateDidUpdateNotification object:nil];
-    [[SCSocialManager sharedManager] refreshFriendsAndActivityWithCompletion:nil];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(reloadList) name:SCSocialStateDidUpdateNotification object:nil];
+    [nc addObserver:self selector:@selector(handlePresenceDidChange:) name:SCSocialPresenceDidChangeNotification object:nil];
+    [[SCSocialManager sharedManager] refreshFriendsWithCompletion:nil];
     if (self.segmented.selectedSegmentIndex == 3) {
         [self executeSearch:@""];
+    }
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self markFollowersSeenIfNeeded];
+}
+
+- (void)markFollowersSeenIfNeeded {
+    if (self.segmented.selectedSegmentIndex == 2 && [SCSocialManager sharedManager].unreadFollowerCount > 0) {
+        [[SCSocialManager sharedManager] markFollowersSeen];
     }
 }
 
@@ -210,7 +205,7 @@
     [backBtn addTarget:self action:@selector(goBack) forControlEvents:UIControlEventTouchUpInside];
 
     UILabel *title = [UILabel new];
-    title.text = @"好友与动态";
+    title.text = @"好友";
     title.font = [SCTheme pageTitleFont];
     title.textColor = [SCTheme textPrimaryColor];
 
@@ -303,6 +298,7 @@
 - (void)segmentChanged {
     [self.view endEditing:YES];
     [self updateSearchVisibility];
+    [self markFollowersSeenIfNeeded];
     if (self.segmented.selectedSegmentIndex == 3 && self.searchResults.count == 0) {
         [self executeSearch:self.searchBar.text ?: @""];
     }
@@ -318,7 +314,28 @@
     }
 }
 
+- (void)handlePresenceDidChange:(NSNotification *)note {
+    int64_t uid = [note.userInfo[@"userId"] longLongValue];
+    BOOL online = [note.userInfo[@"isOnline"] boolValue];
+    for (SCSocialUser *u in self.searchResults) {
+        if (u.userId == uid) {
+            u.isOnline = online;
+        }
+    }
+    [self.tableView reloadData];
+}
+
 - (void)reloadList {
+    NSInteger unreadFollowers = [SCSocialManager sharedManager].unreadFollowerCount;
+    if (unreadFollowers > 0 && self.segmented.selectedSegmentIndex != 2) {
+        [self.segmented setTitle:[NSString stringWithFormat:@"粉丝 +%ld", (long)unreadFollowers] forSegmentAtIndex:2];
+    } else {
+        [self.segmented setTitle:@"粉丝" forSegmentAtIndex:2];
+    }
+    if (self.view.window != nil) {
+        [self markFollowersSeenIfNeeded];
+    }
+
     NSArray *list = [self currentUsers];
     self.emptyLabel.hidden = (list.count > 0);
     if (list.count == 0) {
@@ -379,7 +396,7 @@
             [[SCSocialAPIClient sharedClient] unfollowUserId:user.userId completion:^(BOOL ok, NSError *err) {
                 if (ok) {
                     [SCToast showMessage:@"已取消关注"];
-                    [[SCSocialManager sharedManager] refreshFriendsAndActivityWithCompletion:^{
+                    [[SCSocialManager sharedManager] refreshFriendsWithCompletion:^{
                         if (weakSelf.segmented.selectedSegmentIndex == 3) {
                             [weakSelf executeSearch:weakSelf.searchBar.text ?: @""];
                         }
@@ -389,29 +406,21 @@
                 }
             }];
         } else {
-            [[SCSocialAPIClient sharedClient] followUserId:user.userId completion:^(__unused BOOL f, __unused BOOL isFriend, NSString *msg, NSError *err) {
+            [[SCSocialAPIClient sharedClient] followUserId:user.userId completion:^(__unused BOOL f, BOOL isFriend, NSString *msg, NSError *err) {
                 if (err) {
                     [SCToast showMessage:err.localizedDescription];
                     return;
                 }
                 [SCToast showMessage:msg ?: @"已关注"];
-                [[SCSocialManager sharedManager] refreshFriendsAndActivityWithCompletion:^{
+                if (isFriend) {
+                    [[SCSocialManager sharedManager] refreshConversationsWithCompletion:nil];
+                }
+                [[SCSocialManager sharedManager] refreshFriendsWithCompletion:^{
                     if (weakSelf.segmented.selectedSegmentIndex == 3) {
                         [weakSelf executeSearch:weakSelf.searchBar.text ?: @""];
                     }
                 }];
             }];
-        }
-    };
-    cell.onChatTap = ^{
-        SCChatViewController *chatVC = [[SCChatViewController alloc] initWithPeer:user conversationId:0];
-        [weakSelf.navigationController pushViewController:chatVC animated:YES];
-    };
-    cell.onPlayTap = ^{
-        SCSocialTrack *tr = user.nowPlaying.track;
-        if (tr) {
-            [[SCMusicPlayerManager sharedManager] playSong:[tr toSongModel]];
-            [SCToast showMessage:[NSString stringWithFormat:@"正在播放《%@》", tr.name]];
         }
     };
     return cell;
@@ -433,8 +442,8 @@
 
 + (void)presentStatusEditorFromViewController:(UIViewController *)vc {
     SCSocialManager *sm = [SCSocialManager sharedManager];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"我的状态与隐私"
-                                                                   message:(sm.incognitoListening ? @"当前已开启隐身收听（好友看不到你的正在听）" : @"正在听歌曲会实时分享给互关好友")
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"我的状态"
+                                                                   message:@"设置后将实时展示给好友"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 
@@ -452,12 +461,6 @@
             }];
         }]];
     }
-
-    NSString *incogTitle = sm.incognitoListening ? @"关闭隐身收听（恢复分享）" : @"开启隐身收听";
-    [sheet addAction:[UIAlertAction actionWithTitle:incogTitle style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
-        [sm setIncognitoListening:!sm.incognitoListening];
-        [SCToast showMessage:sm.incognitoListening ? @"已开启隐身收听" : @"已关闭隐身收听"];
-    }]];
 
     [sheet addAction:[UIAlertAction actionWithTitle:@"清除当前状态" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a) {
         [sm clearStatusWithCompletion:^(BOOL ok) {
