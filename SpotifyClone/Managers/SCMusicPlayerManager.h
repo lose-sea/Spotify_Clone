@@ -66,6 +66,8 @@ typedef NS_ENUM(NSInteger, SCPlaybackState) {
 - (void)playSongs:(NSArray<SCSongModel *> *)songs startIndex:(NSInteger)index;
 /// 单曲播放（内部将队列重置为仅包含该曲目的单元素列表）
 - (void)playSong:(SCSongModel *)song;
+/// 一起听接管：立即撤下旧曲并准备单曲，音频就绪后由调用方决定进度和是否播放。传 nil 清空并停止。
+- (void)prepareSynchronizedSong:(nullable SCSongModel *)song whenReady:(dispatch_block_t)whenReady;
 /// 切换到当前队列中的指定下标曲目并播放
 - (void)selectQueueIndex:(NSInteger)index;
 /// 播放/暂停一键切换（若尚未构建 PlayerItem 但已有 currentSong，则自动重新加载）

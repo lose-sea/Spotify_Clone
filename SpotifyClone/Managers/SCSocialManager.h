@@ -74,6 +74,8 @@ FOUNDATION_EXPORT NSNotificationName const SCSocialRoomChatDidReceiveNotificatio
             inviteCode:(nullable NSString *)inviteCode
             completion:(void (^)(SCSocialRoom * _Nullable room, NSError * _Nullable error))completion;
 
+/// 进房或返回已加入的房间时，用房间当前曲目接管本机播放。
+- (void)syncActiveRoomPlayback;
 - (void)leaveActiveRoomWithCompletion:(nullable dispatch_block_t)completion;
 - (void)roomSwitchToSong:(SCSongModel *)song completion:(nullable void (^)(NSError * _Nullable error))completion;
 - (void)roomTogglePlayPauseWithCompletion:(nullable void (^)(NSError * _Nullable error))completion;

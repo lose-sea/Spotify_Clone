@@ -379,8 +379,8 @@ const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
    - 指数退避重连（`1s → 2s → 4s → 8s → 15s` 封顶）。
    - 建连连发 5 次 `ping` 取中位数校准 `clockOffsetMs`。
 4. **业务协调中枢**：[`SCSocialManager.h`](../SpotifyClone/Managers/SCSocialManager.h) / [`.m`](../SpotifyClone/Managers/SCSocialManager.m)  
-   - 统一保存 Token、调度 WS 上行订阅、监听本地 `SCMusicPlayerManager` 防抖 `0.8s` 上报正在听。
-   - 房间防回环：应用远端同步时置 `isApplyingRemoteRoomState = YES`（0.45s 后复位），避免收到 B 的暂停后又反向再报一次。
+   - 按账号保存 Token、调度 WS 房间订阅。`acceptRoomUpdate:syncPlayback:` 过滤其他房间及较旧版本的播放回包。
+   - 进房时 `syncActiveRoomPlayback` 立即撤下不同的旧曲，空房停止播放。房间音频就绪后，`applyRemoteRoomPlayback:` 按最新服务器进度定位，只有房间正在播放才开播。
    - **VIP 30 秒试听截停**：通过 `effectiveActiveRoomDurationSeconds` 与 `SCMusicPlayerManager.onCurrentTrackDidFinish` 拦截回调，确保试听曲目到 30 秒精准停住或自动切队列下一首。
 5. **UI 界面层**：
    - [`SCSocialViewController`](../SpotifyClone/Controllers/Social/SCSocialViewController.m)：社交总览、未读红点、隐身开关、快速入口。

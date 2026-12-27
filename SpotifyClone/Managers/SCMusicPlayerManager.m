@@ -16,7 +16,7 @@
 //     并在 dealloc 中配对调用 removeTimeObserver:。
 //  4. 异步切歌竞态防护（loadToken）：
 //     用户连续快速切歌时，上一首歌的 /song/url/v1 或歌词请求可能晚于下一首歌返回；
-//     每次 loadAndPlaySong: 自增 loadToken，异步回调校验 token 不一致直接丢弃，杜绝“串音/串歌词”。
+//     每次 loadSong:whenReady: 自增 loadToken，异步回调校验 token 不一致直接丢弃，杜绝“串音/串歌词”。
 //
 
 #import "SCMusicPlayerManager.h"
@@ -62,6 +62,10 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 /// 同一首歌也可能连续跳转；只有最后一次 seek 可以恢复周期进度广播。
 @property (nonatomic, assign) NSUInteger seekToken;
 @property (nonatomic, assign) BOOL seeking;
+/// 同步播放先准备音频，等 AVPlayerItem 就绪后再按最新房间状态起播，避免暂停中的房间短暂出声。
+@property (nonatomic, copy, nullable) dispatch_block_t pendingSyncReady;
+@property (nonatomic, assign) BOOL needsPlayRecord;
+@property (nonatomic, assign) BOOL deferHistoryUntilPlay;
 
 @end
 
@@ -175,6 +179,34 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     [self playSongs:@[song] startIndex:0];
 }
 
+- (void)prepareSynchronizedSong:(nullable SCSongModel *)song whenReady:(dispatch_block_t)whenReady {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self prepareSynchronizedSong:song whenReady:whenReady]; });
+        return;
+    }
+    if (!song) {
+        [self.queueManager setQueue:@[] startIndex:0];
+        [self loadSong:nil whenReady:nil];
+        return;
+    }
+    BOOL reuse = song.songId.length > 0 && [self.currentSong.songId isEqualToString:song.songId] &&
+                 self.state != SCPlaybackStateError && self.observedItem.status != AVPlayerItemStatusFailed;
+    // 即便房间与本地恰好同曲，上一首/下一首也不能回到原来的个人歌单。
+    [self.queueManager setQueue:@[reuse ? self.currentSong : song] startIndex:0];
+    if (!reuse) {
+        [self loadSong:song whenReady:whenReady];
+        return;
+    }
+    if (self.observedItem.status == AVPlayerItemStatusReadyToPlay) {
+        self.pendingSyncReady = nil;
+        whenReady();
+    } else {
+        // 取链/缓冲期间又收到房间指令：不重复加载，只保留最新一次同步。
+        self.pendingSyncReady = whenReady;
+        [self.player pause];
+    }
+}
+
 - (void)selectQueueIndex:(NSInteger)index {
     SCSongModel *song = [self.queueManager selectSongAtIndex:index];
     if (song) {
@@ -183,6 +215,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 }
 
 - (void)togglePlayPause {
+    if (self.pendingSyncReady) return;
     if (self.isPlaying) {
         [self pause];
     } else if (self.player.currentItem) {
@@ -193,7 +226,16 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 }
 
 - (void)play {
-    if (!self.player.currentItem) return;
+    if (self.pendingSyncReady || !self.player.currentItem || self.player.currentItem != self.observedItem) return;
+    // 同步到暂停中的房间时，等首次播放再记录播放历史和次数。
+    if (self.needsPlayRecord) {
+        self.needsPlayRecord = NO;
+        if (self.deferHistoryUntilPlay) {
+            [[SCLibraryManager sharedManager] recordPlaySong:self.currentSong];
+        }
+        [[SCListeningStatsManager sharedManager] recordSongPlay:self.currentSong
+                                                      sessionId:[NSString stringWithFormat:@"%lu", (unsigned long)self.loadToken]];
+    }
     [self.audioSessionManager configurePlaybackSession];
     [self.player play];
     self.state = SCPlaybackStatePlaying;
@@ -262,11 +304,14 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 
 #pragma mark - Loading Core
 
-/// 核心切歌与加载流程：递增令牌 -> 清理旧 Item -> 重置状态与历史 -> 查离线缓存或在线取链
 - (void)loadAndPlaySong:(nullable SCSongModel *)song {
-    if (!song) return;
+    if (song) [self loadSong:song whenReady:nil];
+}
+
+/// 普通切歌默认自动播放；同步播放会提供就绪回调。空房同样需要作废旧取链与 seek。
+- (void)loadSong:(nullable SCSongModel *)song whenReady:(nullable dispatch_block_t)whenReady {
     if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self loadAndPlaySong:song]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ [self loadSong:song whenReady:whenReady]; });
         return;
     }
     // 切歌先作废旧跳转，避免旧曲未完成的 seek 挡住新曲进度。
@@ -279,19 +324,22 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
     [self.player pause];
     [[SCListeningStatsManager sharedManager] recordPlaybackProgressForSong:nil isPlaying:NO];
     [self removeObservedItem];
-
+    [self.player replaceCurrentItemWithPlayerItem:nil];
+    self.pendingSyncReady = whenReady;
+    self.needsPlayRecord = (song != nil);
+    self.deferHistoryUntilPlay = (whenReady != nil);
     self.currentSong = song;
     self.currentLyric = nil;
     self.currentTime = 0;
     self.duration = song.durationMs / 1000.0;
-    self.state = SCPlaybackStateLoading;
+    self.state = song ? SCPlaybackStateLoading : SCPlaybackStateIdle;
     self.isPlayingOfflineFile = NO;
 
-    // 异步记录当前用户的播放历史，并先通知 UI 切换曲目信息与加载态
-    [[SCLibraryManager sharedManager] recordPlaySong:song];
+    if (song && !self.deferHistoryUntilPlay) [[SCLibraryManager sharedManager] recordPlaySong:song];
     [self postTrackNotification];
     [self postStateNotification];
     [self postProgressNotification];
+    if (!song) return;
     [self fetchLyricsForSong:song token:myToken];
 
     // 1) 优先命中本地已下载离线音频（断网也可秒开播放）
@@ -311,6 +359,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
         if (!strongSelf || strongSelf.loadToken != myToken) return;
 
         if (error || urlString.length == 0) {
+            strongSelf.pendingSyncReady = nil;
             strongSelf.state = SCPlaybackStateError;
             [strongSelf postStateNotification];
             [SCToast showMessage:error.localizedDescription ?: @"暂无播放权限"];
@@ -331,7 +380,13 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
 
 /// 构造新的 AVPlayerItem，挂载 KVO 与播完通知，并交给 AVPlayer 播放
 - (void)startAVPlayerWithURL:(NSURL *)url {
-    if (!url) return;
+    if (!url) {
+        self.pendingSyncReady = nil;
+        self.state = SCPlaybackStateError;
+        [self postStateNotification];
+        [SCToast showMessage:@"音频地址无效，请重试或切换歌曲"];
+        return;
+    }
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
     self.observedItem = item;
     [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:kSCPlayerItemStatusContext];
@@ -340,9 +395,7 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
                                                  name:AVPlayerItemDidPlayToEndTimeNotification
                                                object:item];
     [self.player replaceCurrentItemWithPlayerItem:item];
-    [[SCListeningStatsManager sharedManager] recordSongPlay:self.currentSong
-                                                  sessionId:[NSString stringWithFormat:@"%lu", (unsigned long)self.loadToken]];
-    [self play];
+    if (!self.pendingSyncReady) [self play];
 }
 
 /// 异步拉取当前曲目歌词（同样受 loadToken 保护，防止慢请求覆盖新歌歌词）
@@ -382,8 +435,16 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
                 if (!isnan(dur) && !isinf(dur) && dur > 0) {
                     self.duration = dur;
                 }
+                dispatch_block_t ready = self.pendingSyncReady;
+                if (ready) {
+                    self.pendingSyncReady = nil;
+                    self.state = SCPlaybackStatePaused;
+                    ready();
+                    if (self.state == SCPlaybackStatePaused) [self postStateNotification];
+                }
                 [self updateLockScreen];
             } else if (item.status == AVPlayerItemStatusFailed) {
+                self.pendingSyncReady = nil;
                 self.state = SCPlaybackStateError;
                 [self postStateNotification];
                 [SCToast showMessage:@"音频加载失败，请重试或切换歌曲"];
@@ -391,6 +452,8 @@ static void *kSCPlayerTimeControlContext = &kSCPlayerTimeControlContext;
         });
     } else if (context == kSCPlayerTimeControlContext) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            // 旧曲暂停产生的回调可能晚于切歌；没有有效播放项时不能覆盖新曲的加载态。
+            if (!self.observedItem || self.pendingSyncReady || self.observedItem != self.player.currentItem) return;
             switch (self.player.timeControlStatus) {
                 case AVPlayerTimeControlStatusPlaying:
                     self.state = SCPlaybackStatePlaying;

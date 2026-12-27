@@ -299,11 +299,12 @@ $$\text{offset}_i = \text{serverTimeMs} - \frac{\text{sendMs} + \text{recvMs}}{2
 
 ### 8.2 理论进度推算与漂移纠偏（[`SCSocialManager.m`](../SpotifyClone/Managers/SCSocialManager.m)）
 
+- **进房接管**：`activateRoom:` 在建房/进房成功时先调用 `syncActiveRoomPlayback`，让播放器立即撤下旧播放项，空房保持静音。新曲在 `AVPlayerItem` 就绪后按最新房间状态定位再播放，暂停中的房间只定位。空房首次点歌的 `room.state` 和点歌请求回包同样检查曲目变化。
 - **理论当前进度**：
   - 若房间处于暂停：`posSec = positionMs / 1000.0`
   - 若房间处于播放：`posSec = positionMs / 1000.0 + max(0, (estimatedServerTimeMs - updatedAtMs) / 1000.0)`
   - 上限钳位：`posSec = min(posSec, effectiveActiveRoomDurationSeconds)`
-- **漂移纠偏定时器（`driftTimer`）**：每 `2.0s` 检查一次本地 `AVPlayer.currentTime` 与 `expected` 的差值；若偏差 ≥ `0.8s` 且尚未到达歌曲末尾，则静默执行 `seekToTime:expected`（置 `isApplyingRemoteRoomState = YES` 防止反向触发上报）。
+- **漂移纠偏定时器（`driftTimer`）**：每 `2.0s` 检查一次本地 `AVPlayer.currentTime` 与 `expected` 的差值；若偏差 ≥ `0.8s` 且尚未到达歌曲末尾，则静默执行 `seekToTime:expected`。
 
 ### 8.3 VIP 30 秒试听截停闭环（2026-12-24 修复）
 
@@ -315,7 +316,7 @@ sequenceDiagram
     participant Go as Go Server (/api/v1/rooms/:id/playback)
 
     Go-->>SM: room.playback（歌曲元数据含完整 durationMs=240s）
-    SM->>PM: playSong（实时请求 /song/url/v1）
+    SM->>PM: prepareSynchronizedSong（优先本地，否则实时取链）
     PM-->>UI: 回调 isTrial=YES, trialEndSeconds=30, duration≈30s
     SM->>SM: effectiveActiveRoomDurationSeconds 返回真实 30s
     UI->>UI: 进度条上限改为 0:30，徽标显示「VIP 试听版（30秒）」

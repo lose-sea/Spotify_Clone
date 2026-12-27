@@ -37,9 +37,6 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
 @property (nonatomic, strong, readwrite, nullable) SCSocialRoom *activeRoom;
 @property (nonatomic, copy, readwrite) NSArray<SCSocialMessage *> *activeRoomMessages;
 
-@property (nonatomic, assign) BOOL isApplyingRemoteRoomState;
-@property (nonatomic, assign) NSTimeInterval pendingSeekSeconds;
-@property (nonatomic, copy, nullable) NSString *pendingSeekSongId;
 @property (nonatomic, assign) int64_t lastAutoEndedStateVersion;
 @property (nonatomic, strong, nullable) NSTimer *driftTimer;
 @end
@@ -82,8 +79,6 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(handleRealtimeEvent:) name:SCRealtimeEventNotification object:nil];
         [nc addObserver:self selector:@selector(handleRealtimeStateChange) name:SCRealtimeConnectionStateDidChangeNotification object:nil];
-        [nc addObserver:self selector:@selector(handleLocalPlayerTrackOrStateChange) name:SCPlayerTrackDidChangeNotification object:nil];
-        [nc addObserver:self selector:@selector(handleLocalPlayerTrackOrStateChange) name:SCPlayerStateDidChangeNotification object:nil];
         [nc addObserver:self selector:@selector(handleAppWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
     }
     return self;
@@ -564,26 +559,6 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
     }];
 }
 
-#pragma mark - Room Playback Sync Helper
-
-- (void)handleLocalPlayerTrackOrStateChange {
-    // 若正在等待远端一起听切歌就绪，趁机补一次精准 Seek
-    if (self.pendingSeekSongId.length > 0) {
-        SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
-        if ([player.currentSong.songId isEqualToString:self.pendingSeekSongId] && player.state == SCPlaybackStatePlaying) {
-            NSTimeInterval target = self.pendingSeekSeconds;
-            self.pendingSeekSongId = nil;
-            if (fabs(player.currentTime - target) >= 0.8) {
-                self.isApplyingRemoteRoomState = YES;
-                [player seekToTime:target];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    self.isApplyingRemoteRoomState = NO;
-                });
-            }
-        }
-    }
-}
-
 #pragma mark - Listen Together Commands
 
 - (void)createAndJoinRoomNamed:(NSString *)name
@@ -598,7 +573,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
             if (completion) completion(nil, err);
             return;
         }
-        [weakSelf activateRoom:room shouldSyncPlayback:NO];
+        [weakSelf activateRoom:room];
         if (completion) completion(room, nil);
     }];
 }
@@ -612,14 +587,17 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
             if (completion) completion(nil, err);
             return;
         }
-        [weakSelf activateRoom:room shouldSyncPlayback:YES];
+        [weakSelf activateRoom:room];
         if (completion) completion(room, nil);
     }];
 }
 
-- (void)activateRoom:(SCSocialRoom *)room shouldSyncPlayback:(BOOL)sync {
+- (void)activateRoom:(SCSocialRoom *)room {
     self.activeRoom = room;
     self.lastAutoEndedStateVersion = -1;
+    self.activeRoomMessages = @[];
+    // 进房成功才接管，不等待聊天记录、大厅列表或下一次 WebSocket 播放事件。
+    [self syncActiveRoomPlayback];
     [[SCRealtimeClient sharedClient] sendEvent:@"room.subscribe" data:@{@"roomId": @(room.roomId)}];
     [self startDriftTimer];
     [self refreshRoomsWithCompletion:nil];
@@ -632,9 +610,6 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
         }
     }];
 
-    if (sync) {
-        [self applyRemoteRoomPlayback:room];
-    }
     [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
     [self postStateUpdated];
 }
@@ -642,7 +617,6 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
 - (void)leaveActiveRoomWithCompletion:(nullable dispatch_block_t)completion {
     SCSocialRoom *room = self.activeRoom;
     [self stopDriftTimer];
-    self.pendingSeekSongId = nil;
     self.lastAutoEndedStateVersion = -1;
     self.activeRoom = nil;
     self.activeRoomMessages = @[];
@@ -670,11 +644,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
                                             positionMs:0
                                        expectedVersion:self.activeRoom.stateVersion
                                             completion:^(SCSocialRoom *room, NSError *err) {
-        if (room) {
-            weakSelf.activeRoom = room;
-            [weakSelf applyRemoteRoomPlayback:room];
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [weakSelf acceptRoomUpdate:room syncPlayback:YES];
         if (completion) completion(err);
     }];
 }
@@ -695,11 +665,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
                                             positionMs:posMs
                                        expectedVersion:self.activeRoom.stateVersion
                                             completion:^(SCSocialRoom *room, NSError *err) {
-        if (room) {
-            weakSelf.activeRoom = room;
-            [weakSelf applyRemoteRoomPlayback:room];
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [weakSelf acceptRoomUpdate:room syncPlayback:YES];
         if (completion) completion(err);
     }];
 }
@@ -719,11 +685,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
                                             positionMs:posMs
                                        expectedVersion:self.activeRoom.stateVersion
                                             completion:^(SCSocialRoom *room, NSError *err) {
-        if (room) {
-            weakSelf.activeRoom = room;
-            [weakSelf applyRemoteRoomPlayback:room];
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [weakSelf acceptRoomUpdate:room syncPlayback:YES];
         if (completion) completion(err);
     }];
 }
@@ -737,11 +699,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
                                             positionMs:0
                                        expectedVersion:self.activeRoom.stateVersion
                                             completion:^(SCSocialRoom *room, NSError *err) {
-        if (room) {
-            weakSelf.activeRoom = room;
-            [weakSelf applyRemoteRoomPlayback:room];
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [weakSelf acceptRoomUpdate:room syncPlayback:YES];
         if (completion) completion(err);
     }];
 }
@@ -751,10 +709,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
     SCSocialTrack *tr = [SCSocialTrack fromSongModel:song];
     __weak typeof(self) weakSelf = self;
     [[SCSocialAPIClient sharedClient] addTrackToRoomQueue:self.activeRoom.roomId track:tr completion:^(SCSocialRoom *room, NSError *err) {
-        if (room) {
-            weakSelf.activeRoom = room;
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [weakSelf acceptRoomUpdate:room syncPlayback:NO];
         if (completion) completion(err);
     }];
 }
@@ -763,10 +718,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
     if (!self.activeRoom) return;
     __weak typeof(self) weakSelf = self;
     [[SCSocialAPIClient sharedClient] removeQueueItem:itemId fromRoom:self.activeRoom.roomId completion:^(SCSocialRoom *room, NSError *err) {
-        if (room) {
-            weakSelf.activeRoom = room;
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [weakSelf acceptRoomUpdate:room syncPlayback:NO];
         if (completion) completion(err);
     }];
 }
@@ -775,10 +727,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
     if (!self.activeRoom) return;
     __weak typeof(self) weakSelf = self;
     [[SCSocialAPIClient sharedClient] updateRoomSettings:self.activeRoom.roomId controlMode:controlMode privacy:nil completion:^(SCSocialRoom *room, NSError *err) {
-        if (room) {
-            weakSelf.activeRoom = room;
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [weakSelf acceptRoomUpdate:room syncPlayback:NO];
         if (completion) completion(err);
     }];
 }
@@ -849,47 +798,52 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
                                             positionMs:endMs
                                        expectedVersion:room.stateVersion
                                             completion:^(SCSocialRoom *updated, __unused NSError *err) {
-        if (updated && weakSelf.activeRoom.roomId == updated.roomId) {
-            weakSelf.activeRoom = updated;
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:updated];
-        }
+        [weakSelf acceptRoomUpdate:updated syncPlayback:NO];
     }];
 }
 
-- (void)applyRemoteRoomPlayback:(SCSocialRoom *)room {
-    SCSocialTrack *tr = room.currentTrack;
-    if (!tr || tr.songId.length == 0) return;
+/// HTTP 回包和推送可能交错。旧房间、旧版本不能把当前音频切回去。
+- (void)acceptRoomUpdate:(nullable SCSocialRoom *)room syncPlayback:(BOOL)sync {
+    SCSocialRoom *previous = self.activeRoom;
+    if (!room || !previous || room.roomId != previous.roomId || room.stateVersion < previous.stateVersion) return;
+    NSString *oldId = previous.currentTrack.songId ?: @"";
+    BOOL changedTrack = ![oldId isEqualToString:(room.currentTrack.songId ?: @"")];
+    self.activeRoom = room;
+    // 空房加入第一首歌走 room.state，而非 room.playback；仅成员变更不重启音频。
+    if (sync || changedTrack || previous.isPlaying != room.isPlaying) [self syncActiveRoomPlayback];
+    [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
+}
 
+- (void)syncActiveRoomPlayback {
+    SCSocialRoom *room = self.activeRoom;
+    if (!room) return;
+    int64_t roomId = room.roomId;
+    NSString *songId = room.currentTrack.songId;
     SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
-    NSTimeInterval targetPos = [self expectedActiveRoomPositionSeconds];
-    NSTimeInterval maxDur = [self effectiveActiveRoomDurationSeconds];
+    if (!songId.length && !player.currentSong && !player.queueManager.queue.count) return;
+    SCSongModel *song = songId.length > 0 ? [room.currentTrack toSongModel] : nil;
+    __weak typeof(self) weakSelf = self;
+    [player prepareSynchronizedSong:song whenReady:^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        SCSocialRoom *latest = strongSelf.activeRoom;
+        if (latest.roomId != roomId || ![latest.currentTrack.songId isEqualToString:songId]) return;
+        [strongSelf applyRemoteRoomPlayback:latest];
+    }];
+}
 
-    self.isApplyingRemoteRoomState = YES;
-    BOOL sameSong = [player.currentSong.songId isEqualToString:tr.songId];
-    if (!sameSong) {
-        self.pendingSeekSongId = tr.songId;
-        self.pendingSeekSeconds = targetPos;
-        [player playSong:[tr toSongModel]];
-    } else if (room.isPlaying && maxDur > 0 && targetPos >= maxDur - 0.25) {
-        if (player.isPlaying) {
-            [player pause];
-        }
-        if (self.canControlActiveRoom) {
-            [self handleActiveRoomTrackDidReachEnd];
-        }
-    } else {
-        if (fabs(player.currentTime - targetPos) >= 0.8 && player.state != SCPlaybackStateLoading) {
-            [player seekToTime:targetPos];
-        }
-        if (room.isPlaying && !player.isPlaying) {
-            [player play];
-        } else if (!room.isPlaying && player.isPlaying) {
-            [player pause];
-        }
+/// 以音频真正就绪时的服务器时钟定位，避免把取链和缓冲耗时算成落后的进度。
+- (void)applyRemoteRoomPlayback:(SCSocialRoom *)room {
+    SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
+    NSTimeInterval target = [self expectedActiveRoomPositionSeconds];
+    NSTimeInterval duration = [self effectiveActiveRoomDurationSeconds];
+    BOOL atEnd = room.isPlaying && duration > 0 && target >= duration - 0.25;
+    if ((!room.isPlaying || atEnd) && player.state != SCPlaybackStatePaused) [player pause];
+    if (fabs(player.currentTime - target) >= 0.1) [player seekToTime:target];
+    if (atEnd) {
+        if (self.canControlActiveRoom) [self handleActiveRoomTrackDidReachEnd];
+    } else if (room.isPlaying && !player.isPlaying) {
+        [player play];
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        self.isApplyingRemoteRoomState = NO;
-    });
 }
 
 - (void)startDriftTimer {
@@ -913,11 +867,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
         if (player.state != SCPlaybackStatePlaying) return;
 
         if (fabs(player.currentTime - expected) >= 0.8) {
-            strongSelf.isApplyingRemoteRoomState = YES;
             [player seekToTime:expected];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                strongSelf.isApplyingRemoteRoomState = NO;
-            });
         }
     }];
 }
@@ -947,7 +897,9 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
         if (self.activeRoom) {
             [[SCRealtimeClient sharedClient] sendEvent:@"room.subscribe" data:@{@"roomId": @(self.activeRoom.roomId)}];
             __weak typeof(self) weakSelf = self;
-            [[SCSocialAPIClient sharedClient] fetchRoomWithId:self.activeRoom.roomId completion:^(SCSocialRoom *room, NSError *err) {
+            int64_t requestedRoomId = self.activeRoom.roomId;
+            [[SCSocialAPIClient sharedClient] fetchRoomWithId:requestedRoomId completion:^(SCSocialRoom *room, NSError *err) {
+                if (weakSelf.activeRoom.roomId != requestedRoomId) return;
                 BOOL stillMember = NO;
                 if (room && !err && !room.isClosed) {
                     int64_t myUid = weakSelf.meProfile.userId;
@@ -963,9 +915,7 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
                     }
                 }
                 if (stillMember) {
-                    weakSelf.activeRoom = room;
-                    [weakSelf applyRemoteRoomPlayback:room];
-                    [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
+                    [weakSelf acceptRoomUpdate:room syncPlayback:YES];
                 } else {
                     // 断线期间可能因离线被自动移出房间或房间已关闭
                     [weakSelf stopDriftTimer];
@@ -1051,19 +1001,10 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
     } else if ([event isEqualToString:@"social.status"]) {
         [self refreshFriendsWithCompletion:nil];
     } else if ([event isEqualToString:@"room.state"]) {
-        SCSocialRoom *room = [SCSocialRoom fromDictionary:data];
-        if (room && self.activeRoom.roomId == room.roomId) {
-            self.activeRoom = room;
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [self acceptRoomUpdate:[SCSocialRoom fromDictionary:data] syncPlayback:NO];
         [self refreshRoomsWithCompletion:nil];
     } else if ([event isEqualToString:@"room.playback"]) {
-        SCSocialRoom *room = [SCSocialRoom fromDictionary:data];
-        if (room && self.activeRoom.roomId == room.roomId) {
-            self.activeRoom = room;
-            [self applyRemoteRoomPlayback:room];
-            [[NSNotificationCenter defaultCenter] postNotificationName:SCSocialRoomDidUpdateNotification object:room];
-        }
+        [self acceptRoomUpdate:[SCSocialRoom fromDictionary:data] syncPlayback:YES];
     } else if ([event isEqualToString:@"room.chat"]) {
         SCSocialMessage *msg = [SCSocialMessage fromDictionary:data];
         if (msg && self.activeRoom.roomId == msg.roomId) {

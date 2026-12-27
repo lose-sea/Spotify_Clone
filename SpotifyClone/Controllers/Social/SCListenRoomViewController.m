@@ -381,6 +381,12 @@
 
 @implementation SCListenRoomViewController
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // 从社交卡片返回或切回此 Tab 不会再调用 join；离开页面期间可能点播了个人歌曲。
+    [[SCSocialManager sharedManager] syncActiveRoomPlayback];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [SCTheme backgroundColor];
