@@ -63,6 +63,8 @@ NSNotificationName const SCLibraryDidChangeNotification = @"SCLibraryDidChangeNo
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+    
+
 /// 获取当前业务隔离所用的用户标识（未登录态兜底为游客固定 ID）
 - (NSString *)activeUserId {
     return [SCUserManager sharedManager].currentUser.userId ?: SCGuestUserId;
