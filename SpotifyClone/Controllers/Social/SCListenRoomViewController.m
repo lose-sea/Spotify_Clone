@@ -290,7 +290,7 @@
         SCSongModel *curSong = [SCMusicPlayerManager sharedManager].currentSong;
         [[SCSocialManager sharedManager] createAndJoinRoomNamed:name privacy:@"public" controlMode:@"everyone" initialTrack:curSong completion:^(SCSocialRoom *room, NSError *err) {
             if (err || !room) { [SCToast showMessage:err.localizedDescription ?: @"创建房间失败"]; return; }
-            [weakSelf.navigationController pushViewController:[[SCListenRoomViewController alloc] init] animated:YES];
+            [SCListenRoomViewController showJoinedRoomWithId:room.roomId from:weakSelf];
         }];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -311,7 +311,7 @@
         if (code.length == 0) return;
         [[SCSocialManager sharedManager] joinRoomWithId:0 inviteCode:code completion:^(SCSocialRoom *room, NSError *err) {
             if (err || !room) { [SCToast showMessage:err.localizedDescription ?: @"未找到该邀请码房间"]; return; }
-            [weakSelf.navigationController pushViewController:[[SCListenRoomViewController alloc] init] animated:YES];
+            [SCListenRoomViewController showJoinedRoomWithId:room.roomId from:weakSelf];
         }];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -347,7 +347,7 @@
     __weak typeof(self) weakSelf = self;
     [[SCSocialManager sharedManager] joinRoomWithId:r.roomId inviteCode:nil completion:^(SCSocialRoom *room, NSError *err) {
         if (err || !room) { [SCToast showMessage:err.localizedDescription ?: @"加入失败"]; return; }
-        [weakSelf.navigationController pushViewController:[[SCListenRoomViewController alloc] init] animated:YES];
+        [SCListenRoomViewController showJoinedRoomWithId:room.roomId from:weakSelf];
     }];
 }
 
@@ -377,14 +377,65 @@
 @property (nonatomic, strong) MASConstraint *chatInputBottomConstraint;
 @property (nonatomic, strong) NSTimer *uiTimer;
 @property (nonatomic, assign) BOOL isDraggingSlider;
+/// 绑定本页所属房间，防止旧页面退出时误退新房。
+@property (nonatomic, assign) int64_t roomId;
+@property (nonatomic, assign) BOOL didExitRoom;
 @end
 
 @implementation SCListenRoomViewController
 
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    // 从社交卡片返回或切回此 Tab 不会再调用 join；离开页面期间可能点播了个人歌曲。
-    [[SCSocialManager sharedManager] syncActiveRoomPlayback];
++ (void)showJoinedRoomWithId:(int64_t)roomId from:(nullable UIViewController *)source {
+    SCSocialManager *social = [SCSocialManager sharedManager];
+    if (roomId <= 0 || social.activeRoom.roomId != roomId) return;
+    UINavigationController *nav = source.navigationController;
+    // 重复点击同一房间时，第二个成功回调不能把已展示的房间退出。
+    if ([nav.topViewController isKindOfClass:self] && ((SCListenRoomViewController *)nav.topViewController).roomId == roomId) return;
+    if (!source.viewIfLoaded.window || nav.topViewController != source || source.isMovingFromParentViewController ||
+        (nav.tabBarController && nav.tabBarController.selectedViewController != nav) ||
+        UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+        [social leaveActiveRoomWithCompletion:nil];
+        return;
+    }
+    SCListenRoomViewController *vc = [SCListenRoomViewController new];
+    vc.roomId = roomId;
+    [nav pushViewController:vc animated:YES];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    // 完成转场才退房：取消侧滑不会走到这里。点歌和邀请弹窗仍属于房间。
+    UIViewController *modal = self.presentedViewController;
+    BOOL isRoomSheet = [modal isKindOfClass:SCRoomSongPickerViewController.class] ||
+                       [modal isKindOfClass:UIAlertController.class];
+    if (isRoomSheet && self.navigationController.topViewController == self &&
+        (!self.tabBarController || self.tabBarController.selectedViewController == self.navigationController)) return;
+    [self exitRoom];
+}
+
+- (void)handleBackground:(NSNotification *)note {
+    [self exitRoom];
+}
+
+- (void)exitRoom {
+    if (self.didExitRoom) return;
+    self.didExitRoom = YES;
+    [self.uiTimer invalidate];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    SCSocialManager *social = [SCSocialManager sharedManager];
+    if (self.roomId > 0 && social.activeRoom.roomId == self.roomId) {
+        [social leaveActiveRoomWithCompletion:nil];
+    }
+
+    // 切换 Tab 或进入后台不会自动 pop。转场结束后只移除本页，保留大厅或私聊的导航历史。
+    UINavigationController *nav = self.navigationController;
+    if (![nav.viewControllers containsObject:self]) return;
+    if (self.presentedViewController) [self dismissViewControllerAnimated:NO completion:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSMutableArray *stack = [nav.viewControllers mutableCopy];
+        if (stack.count < 2 || ![stack containsObject:self]) return;
+        [stack removeObjectIdenticalTo:self];
+        [nav setViewControllers:stack animated:NO];
+    });
 }
 
 - (void)viewDidLoad {
@@ -393,6 +444,8 @@
     [self setupUI];
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    if (!self.roomId) self.roomId = [SCSocialManager sharedManager].activeRoom.roomId;
+    [nc addObserver:self selector:@selector(handleBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [nc addObserver:self selector:@selector(refreshRoomUI) name:SCSocialRoomDidUpdateNotification object:nil];
     [nc addObserver:self selector:@selector(refreshChatUI) name:SCSocialRoomChatDidReceiveNotification object:nil];
     [nc addObserver:self selector:@selector(handleKeyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
@@ -431,7 +484,7 @@
     [leaveBtn setTitle:@"离开" forState:UIControlStateNormal];
     leaveBtn.titleLabel.font = [SCTheme subheadlineBoldFont];
     [leaveBtn setTitleColor:[SCTheme errorColor] forState:UIControlStateNormal];
-    [leaveBtn addTarget:self action:@selector(leaveTapped) forControlEvents:UIControlEventTouchUpInside];
+    [leaveBtn addTarget:self action:@selector(goBack) forControlEvents:UIControlEventTouchUpInside];
 
     _codeButton = [UIButton buttonWithType:UIButtonTypeSystem];
     _codeButton.backgroundColor = [SCTheme cardColor];
@@ -470,10 +523,13 @@
     _songTitleLabel = [UILabel new];
     _songTitleLabel.font = [SCTheme bodyBoldFont];
     _songTitleLabel.textColor = [SCTheme textPrimaryColor];
+    _songTitleLabel.numberOfLines = 1;
+    _songTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
     _songArtistLabel = [UILabel new];
     _songArtistLabel.font = [SCTheme subheadlineFont];
     _songArtistLabel.textColor = [SCTheme textSecondaryColor];
+    _songArtistLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
     _syncBadgeLabel = [UILabel new];
     _syncBadgeLabel.font = [SCTheme captionFont];
@@ -485,7 +541,6 @@
     [pickBtn setTitleColor:[SCTheme pureBlackColor] forState:UIControlStateNormal];
     pickBtn.backgroundColor = [SCTheme brandGreenColor];
     pickBtn.layer.cornerRadius = 15.0;
-    pickBtn.contentEdgeInsets = UIEdgeInsetsMake(0, 12.0, 0, 12.0);
     [pickBtn addTarget:self action:@selector(openSongPicker) forControlEvents:UIControlEventTouchUpInside];
 
     _progressSlider = [UISlider new];
@@ -630,20 +685,21 @@
     [pickBtn mas_makeConstraints:^(MASConstraintMaker *make) {
         make.right.equalTo(playerCard).offset(-14.0);
         make.top.equalTo(_coverView);
-        make.height.mas_equalTo(30.0);
+        // 文本变化只能压缩文字列，不让 Auto Layout 把点歌按钮挤掉。
+        make.size.mas_equalTo(CGSizeMake(52.0, 30.0));
     }];
     [_songTitleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(_coverView.mas_right).offset(12.0);
-        make.right.lessThanOrEqualTo(pickBtn.mas_left).offset(-8.0);
+        make.left.equalTo(_coverView.mas_right).offset(SCCardSpacing);
+        make.right.equalTo(pickBtn.mas_left).offset(-8.0);
         make.top.equalTo(_coverView).offset(2.0);
     }];
     [_songArtistLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(_songTitleLabel);
-        make.right.equalTo(playerCard).offset(-14.0);
+        make.left.right.equalTo(_songTitleLabel);
         make.top.equalTo(_songTitleLabel.mas_bottom).offset(4.0);
     }];
     [_syncBadgeLabel mas_makeConstraints:^(MASConstraintMaker *make) {
         make.left.equalTo(_songTitleLabel);
+        make.right.lessThanOrEqualTo(playerCard).offset(-14.0);
         make.top.equalTo(_songArtistLabel.mas_bottom).offset(4.0);
     }];
     [_progressSlider mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -699,10 +755,8 @@
 
 - (void)refreshRoomUI {
     SCSocialRoom *room = [SCSocialManager sharedManager].activeRoom;
-    if (!room) {
-        if (self.navigationController.topViewController == self) {
-            [self.navigationController popViewControllerAnimated:YES];
-        }
+    if (!room || room.roomId != self.roomId) {
+        [self exitRoom];
         return;
     }
     self.titleLabel.text = room.name;
@@ -876,18 +930,12 @@
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-- (void)leaveTapped {
-    __weak typeof(self) weakSelf = self;
-    [[SCSocialManager sharedManager] leaveActiveRoomWithCompletion:^{
-        if (weakSelf.navigationController.topViewController == weakSelf) {
-            [weakSelf.navigationController popViewControllerAnimated:YES];
-        }
-    }];
-}
-
 - (void)openSongPicker {
     SCRoomSongPickerViewController *picker = [SCRoomSongPickerViewController new];
+    picker.modalPresentationStyle = UIModalPresentationPageSheet;
+    __weak typeof(self) weakSelf = self;
     picker.onPickSong = ^(SCSongModel *song, BOOL playNow) {
+        if (!weakSelf || weakSelf.didExitRoom || weakSelf.roomId != [SCSocialManager sharedManager].activeRoom.roomId) return;
         if (playNow) {
             [[SCSocialManager sharedManager] roomSwitchToSong:song completion:^(NSError *err) {
                 if (err) [SCToast showMessage:err.localizedDescription];

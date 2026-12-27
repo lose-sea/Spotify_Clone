@@ -622,8 +622,12 @@ static NSString *const kSCSocialSeenFollowerIdsMapKey = @"com.spotifyclone.socia
     self.activeRoomMessages = @[];
 
     if (room) {
+        // 离房只暂停本机的房间曲目，不向其他成员发送暂停，也不打断已切换的个人歌曲。
+        SCMusicPlayerManager *player = [SCMusicPlayerManager sharedManager];
+        if ([player.currentSong.songId isEqualToString:room.currentTrack.songId]) [player pause];
         [[SCRealtimeClient sharedClient] sendEvent:@"room.unsubscribe" data:@{@"roomId": @(room.roomId)}];
-        [[SCSocialAPIClient sharedClient] leaveRoomWithId:room.roomId completion:^(__unused BOOL closed, __unused NSError *e) {
+        [[SCSocialAPIClient sharedClient] leaveRoomWithId:room.roomId completion:^(__unused BOOL closed, NSError *e) {
+            if (e) [SCToast showMessage:e.localizedDescription ?: @"未能向服务器确认退房"];
             [self refreshRoomsWithCompletion:nil];
             if (completion) completion();
         }];

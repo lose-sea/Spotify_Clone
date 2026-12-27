@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface SCListenRoomViewController : UIViewController
+/// 仅在发起进房的页面仍可见时打开房间；请求期间已离开则退订本次加入的房间。
++ (void)showJoinedRoomWithId:(int64_t)roomId from:(nullable UIViewController *)source;
 @end
 
 NS_ASSUME_NONNULL_END

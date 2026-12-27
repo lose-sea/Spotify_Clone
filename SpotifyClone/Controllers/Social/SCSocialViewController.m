@@ -51,7 +51,6 @@
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(refreshUI) name:SCUserDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(refreshUI) name:SCSocialStateDidUpdateNotification object:nil];
-    [nc addObserver:self selector:@selector(refreshUI) name:SCSocialRoomDidUpdateNotification object:nil];
     [self refreshUI];
 }
 
@@ -385,12 +384,10 @@
         self.msgRedDot.hidden = YES;
     }
 
-    // 1. 一起听房间（仅展示当前所在房间；退出后不在首页显示，只能前往大厅重新发现）
+    // 1. 房间只在房内页面有效，离开后通过大厅重新加入。
     [self clearStack:self.roomsListStack];
     if (!connected) {
         [self.roomsListStack addArrangedSubview:[self emptyHintCard:@"连接社交后端后可前往大厅发现一起听房间"]];
-    } else if (sm.activeRoom) {
-        [self.roomsListStack addArrangedSubview:[self buildActiveRoomCard:sm.activeRoom]];
     } else {
         [self.roomsListStack addArrangedSubview:[self buildGoLobbyCard]];
     }
@@ -415,50 +412,6 @@
     [v addSubview:l];
     [l mas_makeConstraints:^(MASConstraintMaker *make) { make.edges.equalTo(v).inset(14.0); }];
     return v;
-}
-
-- (UIView *)buildActiveRoomCard:(SCSocialRoom *)room {
-    UIControl *card = [UIControl new];
-    card.backgroundColor = [[SCTheme brandGreenColor] colorWithAlphaComponent:0.16];
-    card.layer.cornerRadius = 12.0;
-    card.layer.borderWidth = 1.0;
-    card.layer.borderColor = [[SCTheme brandGreenColor] colorWithAlphaComponent:0.5].CGColor;
-    [card addTarget:self action:@selector(returnToActiveRoom) forControlEvents:UIControlEventTouchUpInside];
-
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"headphones.circle.fill"]];
-    icon.tintColor = [SCTheme brandGreenColor];
-    UILabel *name = [self label:[NSString stringWithFormat:@"%@  ·  %ld人", room.name, (long)room.memberCount]
-                           font:[SCTheme bodyBoldFont]
-                          color:[SCTheme brandGreenColor]];
-    NSString *subText = room.currentTrack.name.length > 0
-        ? [NSString stringWithFormat:@"正在播《%@》 · 点击返回", room.currentTrack.name]
-        : [NSString stringWithFormat:@"房主 %@ · 点击返回", room.hostName];
-    UILabel *sub = [self label:subText font:[SCTheme captionFont] color:[SCTheme textSecondaryColor]];
-    UILabel *goLbl = [self label:@"返回 >" font:[SCTheme subheadlineBoldFont] color:[SCTheme brandGreenColor]];
-
-    [card addSubview:icon];
-    [card addSubview:name];
-    [card addSubview:sub];
-    [card addSubview:goLbl];
-    [icon mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.top.bottom.equalTo(card).inset(12.0);
-        make.size.mas_equalTo(CGSizeMake(40.0, 40.0));
-    }];
-    [goLbl mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.right.equalTo(card).offset(-12.0);
-        make.centerY.equalTo(card);
-    }];
-    [name mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(icon.mas_right).offset(10.0);
-        make.right.lessThanOrEqualTo(goLbl.mas_left).offset(-8.0);
-        make.bottom.equalTo(card.mas_centerY);
-    }];
-    [sub mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.left.equalTo(name);
-        make.right.lessThanOrEqualTo(goLbl.mas_left).offset(-8.0);
-        make.top.equalTo(card.mas_centerY).offset(2.0);
-    }];
-    return card;
 }
 
 - (UIView *)buildGoLobbyCard {
@@ -610,7 +563,6 @@
 }
 - (void)openConversations { if ([self requireCloudSession]) [self.navigationController pushViewController:[SCConversationsViewController new] animated:YES]; }
 - (void)openRoomsLobby { if ([self requireCloudSession]) [self.navigationController pushViewController:[SCRoomsLobbyViewController new] animated:YES]; }
-- (void)returnToActiveRoom { if ([SCSocialManager sharedManager].activeRoom) [self.navigationController pushViewController:[SCListenRoomViewController new] animated:YES]; }
 
 - (void)handleDMCardTap:(UIControl *)sender {
     if (![self requireCloudSession]) return;

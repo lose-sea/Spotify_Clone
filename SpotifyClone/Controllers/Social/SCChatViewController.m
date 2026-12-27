@@ -867,7 +867,7 @@
         } else if ([msg.type isEqualToString:@"room_invite"]) {
             [[SCSocialManager sharedManager] joinRoomWithId:msg.invitedRoomId inviteCode:msg.invitedRoomInviteCode completion:^(SCSocialRoom *room, NSError *err) {
                 if (err || !room) { [SCToast showMessage:err.localizedDescription ?: @"加入房间失败"]; return; }
-                [weakSelf.navigationController pushViewController:[[SCListenRoomViewController alloc] init] animated:YES];
+                [SCListenRoomViewController showJoinedRoomWithId:room.roomId from:weakSelf];
             }];
         }
     };
