@@ -43,6 +43,7 @@ FOUNDATION_EXPORT NSNotificationName const SCSocialRoomChatDidReceiveNotificatio
 #pragma mark - Session Lifecycle
 - (void)adoptAuthResponse:(NSDictionary *)authJSON;
 - (void)restoreSessionForUser:(nullable SCUserModel *)user;
+- (void)switchSessionForUser:(nullable SCUserModel *)user;
 - (void)reconnectCloudSessionWithCompletion:(nullable void (^)(BOOL ok))completion;
 - (void)logoutCloudSession;
 

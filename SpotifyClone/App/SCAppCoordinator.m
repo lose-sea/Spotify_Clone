@@ -137,6 +137,23 @@
         [SCToast showMessage:@"已退出登录"];     // toast轻提示
     };
 
+    // 点击侧边抽屉顶部已添加账号：暂停播放 -> 切换账号与社交会话 -> 刷新隔离数据并重建主界面
+    drawerVC.onSwitchAccount = ^(SCUserModel *account) {
+        [weakContainer closeDrawerAnimated:YES];
+        [[SCMusicPlayerManager sharedManager] pause];
+        [[SCUserManager sharedManager] switchToSavedAccount:account completion:^(BOOL ok, NSString * _Nullable errorMessage) {
+            if (!ok) {
+                [SCToast showMessage:errorMessage ?: @"切换账号失败"];
+                return;
+            }
+            [[SCLibraryManager sharedManager] reloadForCurrentUser];
+            [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
+            [weakSelf showMainInterfaceAnimated:YES];
+            NSString *displayName = account.nickname.length > 0 ? account.nickname : @"游客 (Guest)";
+            [SCToast showMessage:[NSString stringWithFormat:@"已切换至 %@", displayName]];
+        }];
+    };
+
     // 侧滑抽屉菜单点击路由：收起抽屉后，在当前激活的 Tab 导航栈中 Push 对应二级页面
     drawerVC.onMenuAction = ^(SCDrawerMenuAction action) {
         [weakContainer closeDrawerAnimated:YES];        // 无论点击哪一项,都先收起抽屉
@@ -151,6 +168,9 @@
                 [weakTab pushViewControllerInActiveTab:profileVC];
                 break;
             }
+            case SCDrawerMenuActionAddAccount:
+                [weakSelf presentAddAccountFlowFrom:weakContainer];
+                break;
             case SCDrawerMenuActionListeningStats: // 收听统计信息
                 [weakTab pushViewControllerInActiveTab:[[SCListeningStatsViewController alloc] init]];
                 break;
@@ -194,6 +214,55 @@
     };
 
     [self switchRootViewController:containerVC animated:animated];
+}
+
+/// 从侧边抽屉「添加账号」弹出登录/注册页：保留当前会话，取消则关闭，登录/注册成功则切换至新账号并重建主界面
+- (void)presentAddAccountFlowFrom:(nullable UIViewController *)presenter {
+    UIViewController *host = presenter ?: self.window.rootViewController;
+    if (!host) return;
+
+    SCLoginWelcomeViewController *welcomeVC = [[SCLoginWelcomeViewController alloc] init];
+    welcomeVC.isAddAccountMode = YES;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:welcomeVC];
+    nav.navigationBarHidden = YES;
+    nav.modalPresentationStyle = UIModalPresentationFullScreen;
+
+    __weak typeof(self) weakSelf = self;
+    __weak UINavigationController *weakNav = nav;
+
+    void (^completeAccountSwitch)(NSString *toastMessage) = ^(NSString *toastMessage) {
+        dispatch_block_t applySwitch = ^{
+            [[SCMusicPlayerManager sharedManager] pause];
+            [[SCLibraryManager sharedManager] reloadForCurrentUser];
+            [[SCListeningStatsManager sharedManager] reloadForCurrentUser];
+            [weakSelf showMainInterfaceAnimated:YES];
+            [SCToast showMessage:toastMessage];
+        };
+        if (weakNav.presentingViewController) {
+            [weakNav dismissViewControllerAnimated:NO completion:applySwitch];
+        } else {
+            applySwitch();
+        }
+    };
+
+    welcomeVC.onCancelTap = ^{
+        [weakNav dismissViewControllerAnimated:YES completion:nil];
+    };
+
+    welcomeVC.onAuthSuccess = ^(SCUserModel *user, BOOL isRegister) {
+        NSString *msg = isRegister
+            ? [NSString stringWithFormat:@"注册成功，已切换至 %@", user.nickname]
+            : [NSString stringWithFormat:@"已添加并切换至 %@", user.nickname];
+        completeAccountSwitch(msg);
+    };
+
+    welcomeVC.onGuestContinueTap = ^{
+        [[SCUserManager sharedManager] loginAsGuestWithCompletion:^(__unused SCUserModel *user) {
+            completeAccountSwitch(@"已切换至游客身份（本地数据将自动保留）");
+        }];
+    };
+
+    [host presentViewController:nav animated:YES completion:nil];
 }
 
 
